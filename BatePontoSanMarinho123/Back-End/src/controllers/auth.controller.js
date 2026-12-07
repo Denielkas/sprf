@@ -1462,6 +1462,635 @@ async function criarAdminEmpresa(
 }
 
 /* =========================================================
+   BUSCAR ACESSOS DA EMPRESA
+   EXCLUSIVO PARA SUPER ADMIN
+========================================================= */
+
+async function buscarAcessosEmpresa(req, res) {
+  try {
+    /* =========================================
+       VALIDAR PERMISSÃO
+    ========================================= */
+
+    if (req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        error: "Acesso permitido somente ao Super Admin.",
+      });
+    }
+
+    await garantirTabelaAdmins();
+
+    const empresaId = Number(req.params.empresa_id);
+
+    /* =========================================
+       VALIDAR EMPRESA
+    ========================================= */
+
+    if (
+      !Number.isInteger(empresaId) ||
+      empresaId <= 0
+    ) {
+      return res.status(400).json({
+        error: "Empresa inválida.",
+      });
+    }
+
+    const empresaResult = await pool.query(
+      `
+      SELECT
+        id,
+        nome,
+        nome_fantasia,
+        ativo
+      FROM empresas
+      WHERE id = $1
+      LIMIT 1
+      `,
+      [empresaId]
+    );
+
+    if (!empresaResult.rows.length) {
+      return res.status(404).json({
+        error: "Empresa não encontrada.",
+      });
+    }
+
+    const empresa = empresaResult.rows[0];
+
+    /* =========================================
+       BUSCAR ACESSOS RH E PONTO
+
+       IMPORTANTE:
+       Não retornar password_hash.
+    ========================================= */
+
+    const { rows } = await pool.query(
+      `
+      SELECT
+        id,
+        username,
+        role,
+        empresa_id,
+        ativo,
+        sessao_duracao,
+        created_at
+
+      FROM admins
+
+      WHERE empresa_id = $1
+
+        AND role IN (
+          'rh_empresa',
+          'ponto_empresa'
+        )
+
+      ORDER BY role
+      `,
+      [empresaId]
+    );
+
+    const acessoRH =
+      rows.find(
+        (item) =>
+          item.role === ROLES.RH_EMPRESA
+      ) || null;
+
+    const acessoPonto =
+      rows.find(
+        (item) =>
+          item.role === ROLES.PONTO_EMPRESA
+      ) || null;
+
+    /* =========================================
+       RESPOSTA
+    ========================================= */
+
+    res.set("Cache-Control", "no-store");
+
+    return res.json({
+      ok: true,
+
+      empresa: {
+        id: empresa.id,
+
+        nome:
+          empresa.nome_fantasia ||
+          empresa.nome,
+
+        ativo: empresa.ativo,
+      },
+
+      acessos: {
+        rh_empresa: acessoRH,
+
+        ponto_empresa: acessoPonto,
+      },
+    });
+
+  } catch (err) {
+    console.error(
+      "❌ Erro ao buscar acessos da empresa:",
+      err
+    );
+
+    return res.status(500).json({
+      error:
+        "Erro ao buscar acessos da empresa.",
+    });
+  }
+}
+
+/* =========================================================
+   ATUALIZAR ACESSO DA EMPRESA
+
+   PERMITE:
+   - ALTERAR USERNAME
+   - ALTERAR SENHA
+   - ALTERAR DURAÇÃO DA SESSÃO
+
+   EXCLUSIVO PARA SUPER ADMIN
+========================================================= */
+
+async function atualizarAcessoEmpresa(req, res) {
+  try {
+    /* =========================================
+       VALIDAR PERMISSÃO
+    ========================================= */
+
+    if (req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        error:
+          "Acesso permitido somente ao Super Admin.",
+      });
+    }
+
+    await garantirTabelaAdmins();
+
+    /* =========================================
+       RECEBER DADOS
+    ========================================= */
+
+    const empresaId =
+      Number(req.params.empresa_id);
+
+    const role =
+      String(req.params.role || "").trim();
+
+    const {
+      username,
+      password,
+      sessao_duracao,
+    } = req.body;
+
+    /* =========================================
+       VALIDAR EMPRESA
+    ========================================= */
+
+    if (
+      !Number.isInteger(empresaId) ||
+      empresaId <= 0
+    ) {
+      return res.status(400).json({
+        error: "Empresa inválida.",
+      });
+    }
+
+    /* =========================================
+       VALIDAR TIPO DE ACESSO
+
+       Nunca permitir alteração de Super Admin
+       através desta função.
+    ========================================= */
+
+    const rolesPermitidas = [
+      ROLES.RH_EMPRESA,
+      ROLES.PONTO_EMPRESA,
+    ];
+
+    if (!rolesPermitidas.includes(role)) {
+      return res.status(400).json({
+        error: "Tipo de acesso inválido.",
+      });
+    }
+
+    /* =========================================
+       BUSCAR EMPRESA
+    ========================================= */
+
+    const empresaResult = await pool.query(
+      `
+      SELECT
+        id,
+        nome,
+        nome_fantasia,
+        ativo
+
+      FROM empresas
+
+      WHERE id = $1
+
+      LIMIT 1
+      `,
+      [empresaId]
+    );
+
+    if (!empresaResult.rows.length) {
+      return res.status(404).json({
+        error: "Empresa não encontrada.",
+      });
+    }
+
+    const empresa = empresaResult.rows[0];
+
+    /* =========================================
+       BUSCAR ACESSO ATUAL
+    ========================================= */
+
+    const acessoResult = await pool.query(
+      `
+      SELECT
+        id,
+        username,
+        role,
+        empresa_id,
+        ativo,
+        sessao_duracao
+
+      FROM admins
+
+      WHERE empresa_id = $1
+        AND role = $2
+
+      LIMIT 1
+      `,
+      [
+        empresaId,
+        role,
+      ]
+    );
+
+    if (!acessoResult.rows.length) {
+      return res.status(404).json({
+        error:
+          "Esta empresa ainda não possui este tipo de acesso.",
+      });
+    }
+
+    const acessoAtual =
+      acessoResult.rows[0];
+
+    /* =========================================
+       NOVO USUÁRIO
+
+       Se não informar, mantém o atual.
+    ========================================= */
+
+    const novoUsername =
+      username !== undefined
+        ? String(username).trim()
+        : acessoAtual.username;
+
+    if (
+      novoUsername.length < 3 ||
+      novoUsername.length > 100
+    ) {
+      return res.status(400).json({
+        error:
+          "O usuário deve possuir entre 3 e 100 caracteres.",
+      });
+    }
+
+    /* =========================================
+       NOVA SENHA
+
+       Se estiver vazia, mantém a senha atual.
+    ========================================= */
+
+    const alterarSenha =
+      password !== undefined &&
+      password !== null &&
+      password !== "";
+
+    if (
+      alterarSenha &&
+      typeof password !== "string"
+    ) {
+      return res.status(400).json({
+        error: "Senha inválida.",
+      });
+    }
+
+    const novaSenha =
+      alterarSenha
+        ? password
+        : null;
+
+    if (
+      alterarSenha &&
+      novaSenha.trim().length < 6
+    ) {
+      return res.status(400).json({
+        error:
+          "A senha deve possuir pelo menos 6 caracteres.",
+      });
+    }
+
+    if (
+      alterarSenha &&
+      Buffer.byteLength(novaSenha, "utf8") > 72
+    ) {
+      return res.status(400).json({
+        error:
+          "A senha excede o limite permitido pelo bcrypt.",
+      });
+    }
+
+    /* =========================================
+       DURAÇÕES PERMITIDAS
+    ========================================= */
+
+    const duracoesPermitidas = [
+      "4h",
+      "8h",
+      "12h",
+      "1d",
+      "7d",
+      "15d",
+      "30d",
+      "60d",
+      "90d",
+    ];
+
+    const novaDuracao =
+      sessao_duracao !== undefined
+        ? String(sessao_duracao).trim()
+        : acessoAtual.sessao_duracao ||
+          (
+            role === ROLES.PONTO_EMPRESA
+              ? "30d"
+              : "8h"
+          );
+
+    if (
+      !duracoesPermitidas.includes(
+        novaDuracao
+      )
+    ) {
+      return res.status(400).json({
+        error:
+          "Duração de sessão inválida.",
+      });
+    }
+
+    /* =========================================
+       VERIFICAR USERNAME DUPLICADO
+
+       Ignorar o próprio usuário.
+    ========================================= */
+
+    const duplicado = await pool.query(
+      `
+      SELECT id
+
+      FROM admins
+
+      WHERE LOWER(username) = LOWER($1)
+
+        AND id <> $2
+
+      LIMIT 1
+      `,
+      [
+        novoUsername,
+        acessoAtual.id,
+      ]
+    );
+
+    if (duplicado.rows.length) {
+      return res.status(409).json({
+        error:
+          "Este nome de usuário já está sendo utilizado.",
+      });
+    }
+
+    /* =========================================
+       GERAR HASH DA NOVA SENHA
+    ========================================= */
+
+    let novoHash = null;
+
+    if (alterarSenha) {
+      novoHash = await bcrypt.hash(
+        novaSenha,
+        10
+      );
+    }
+
+    /* =========================================
+       ATUALIZAR ACESSO
+
+       COALESCE mantém a senha antiga
+       quando nenhuma nova senha é informada.
+    ========================================= */
+
+    const { rows } = await pool.query(
+      `
+      UPDATE admins
+
+      SET
+        username = $1,
+
+        password_hash =
+          COALESCE($2, password_hash),
+
+        sessao_duracao = $3
+
+      WHERE id = $4
+
+        AND empresa_id = $5
+
+        AND role = $6
+
+      RETURNING
+        id,
+        username,
+        role,
+        empresa_id,
+        ativo,
+        sessao_duracao,
+        created_at
+      `,
+      [
+        novoUsername,
+        novoHash,
+        novaDuracao,
+        acessoAtual.id,
+        empresaId,
+        role,
+      ]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({
+        error:
+          "Não foi possível localizar o acesso para atualização.",
+      });
+    }
+
+    const acessoAtualizado = rows[0];
+
+    /* =========================================
+       IDENTIFICAR TIPO DE ACESSO
+    ========================================= */
+
+    const nomeTipo =
+      role === ROLES.RH_EMPRESA
+        ? "RH"
+        : "Ponto";
+
+    /* =========================================
+       IDENTIFICAR ALTERAÇÕES
+    ========================================= */
+
+    const alterouUsername =
+      acessoAtual.username !==
+      acessoAtualizado.username;
+
+    const alterouDuracao =
+      acessoAtual.sessao_duracao !==
+      acessoAtualizado.sessao_duracao;
+
+    /* =========================================
+       REGISTRAR LOG
+
+       Nunca registrar a senha ou seu hash.
+    ========================================= */
+
+    try {
+      await registrarLog({
+        req,
+
+        empresa_id: empresaId,
+
+        usuario_id:
+          req.user?.id ||
+          req.user?.sub ||
+          null,
+
+        username:
+          req.user?.username ||
+          null,
+
+        role: ROLES.SUPER_ADMIN,
+
+        tipo: "ACESSO",
+
+        acao:
+          "ACESSO_EMPRESA_ATUALIZADO",
+
+        descricao:
+          `Super Admin atualizou o acesso de ${nomeTipo} da empresa ${
+            empresa.nome_fantasia ||
+            empresa.nome
+          }.`,
+
+        dados: {
+          admin_atualizado_id:
+            acessoAtualizado.id,
+
+          empresa_id:
+            empresaId,
+
+          empresa_nome:
+            empresa.nome_fantasia ||
+            empresa.nome,
+
+          tipo_acesso: role,
+
+          username_anterior:
+            acessoAtual.username,
+
+          username_atual:
+            acessoAtualizado.username,
+
+          username_alterado:
+            alterouUsername,
+
+          senha_alterada:
+            alterarSenha,
+
+          sessao_anterior:
+            acessoAtual.sessao_duracao,
+
+          sessao_atual:
+            acessoAtualizado.sessao_duracao,
+
+          sessao_alterada:
+            alterouDuracao,
+
+          alterado_por_id:
+            req.user?.id ||
+            req.user?.sub ||
+            null,
+
+          alterado_por_username:
+            req.user?.username ||
+            null,
+        },
+      });
+
+    } catch (logError) {
+      console.error(
+        "❌ Erro ao registrar log da atualização:",
+        logError
+      );
+    }
+
+    /* =========================================
+       RESPOSTA
+    ========================================= */
+
+    res.set("Cache-Control", "no-store");
+
+    return res.json({
+      ok: true,
+
+      message:
+        `Acesso de ${nomeTipo} atualizado com sucesso.`,
+
+      admin: acessoAtualizado,
+
+      alteracoes: {
+        username: alterouUsername,
+
+        senha: alterarSenha,
+
+        sessao_duracao:
+          alterouDuracao,
+      },
+    });
+
+  } catch (err) {
+    console.error(
+      "❌ Erro ao atualizar acesso da empresa:",
+      err
+    );
+
+    if (err.code === "23505") {
+      return res.status(409).json({
+        error:
+          "Este nome de usuário já está sendo utilizado.",
+      });
+    }
+
+    return res.status(500).json({
+      error:
+        "Erro ao atualizar acesso da empresa.",
+    });
+  }
+}
+
+/* =========================================================
    EXPORTS
 ========================================================= */
 
@@ -1469,4 +2098,6 @@ module.exports = {
   login,
   criarPrimeiroSuperAdmin,
   criarAdminEmpresa,
+  buscarAcessosEmpresa,
+  atualizarAcessoEmpresa,
 };

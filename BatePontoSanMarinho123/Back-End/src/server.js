@@ -57,6 +57,13 @@ const empresaUploadRoutes =
 const logRoutes =
   require("./routes/log.routes");
 
+  /* =========================================================
+   SINCRONIZAÇÃO FACIAL DOS TERMINAIS
+========================================================= */
+
+const faceSyncRoutes =
+  require("./routes/faceSync.routes");
+
 /* =========================================================
    APP
 ========================================================= */
@@ -385,6 +392,17 @@ app.use(
 app.use(
   "/api/logs",
   logRoutes
+);
+
+/* =========================================================
+   SINCRONIZAÇÃO FACIAL OFFLINE
+
+   GET /api/terminal/faces
+========================================================= */
+
+app.use(
+  "/api/terminal",
+  faceSyncRoutes
 );
 
 /* =========================================================

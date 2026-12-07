@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -26,8 +27,7 @@ import {
   salvarPontoOffline,
   salvarEstadoFuncionario,
   buscarEstadoFuncionario,
-  calcularPermissoesLocais,
-  atualizarEstadoAposBatidaOffline,
+  listarPontosPendentes,
   contarPontosPendentes,
 } from "../../services/offlinePonto";
 
@@ -42,9 +42,6 @@ import "./EscolherBatida.css";
 
 /* =========================================================
    PERMISSÕES INICIAIS
-
-   Enquanto não sabemos o estado da jornada,
-   nenhum botão fica liberado.
 ========================================================= */
 
 const permissoesIniciais = {
@@ -60,17 +57,10 @@ const permissoesIniciais = {
 ========================================================= */
 
 const nomesBatidas = {
-  entrada:
-    "Entrada",
-
-  intervalo_inicio:
-    "Início do intervalo",
-
-  intervalo_fim:
-    "Retorno do intervalo",
-
-  saida:
-    "Saída",
+  entrada: "Entrada",
+  intervalo_inicio: "Início do intervalo",
+  intervalo_fim: "Retorno do intervalo",
+  saida: "Saída",
 };
 
 
@@ -79,27 +69,18 @@ const nomesBatidas = {
 ========================================================= */
 
 function normalizarUrlImagem(url) {
-  if (!url) {
-    return null;
-  }
 
-  const valor =
-    String(url).trim();
+  if (!url) return null;
 
-  if (!valor) {
-    return null;
-  }
+  const valor = String(url).trim();
+
+  if (!valor) return null;
 
   if (
     valor.startsWith("http://") ||
     valor.startsWith("https://") ||
     valor.startsWith("data:") ||
-    valor.startsWith("blob:")
-  ) {
-    return valor;
-  }
-
-  if (
+    valor.startsWith("blob:") ||
     valor.startsWith("/")
   ) {
     return valor;
@@ -110,51 +91,61 @@ function normalizarUrlImagem(url) {
 
 
 /* =========================================================
-   NORMALIZAR PERMISSÕES VINDAS DO BACKEND
+   NORMALIZAR PERMISSÕES DO BACKEND
 ========================================================= */
 
 function normalizarPermissoes(data) {
-  console.log(
-    "📋 RESPOSTA RECEBIDA PARA PERMISSÕES:",
-    data
-  );
 
-  const p =
-    data?.permissoes;
-
-  if (
-    p &&
-    typeof p === "object"
-  ) {
-    const resultado = {
-      entrada:
-        p.entrada === true,
-
-      intervalo_inicio:
-        p.intervalo_inicio === true,
-
-      intervalo_fim:
-        p.intervalo_fim === true,
-
-      saida:
-        p.saida === true,
-    };
-
-    console.log(
-      "🔓 PERMISSÕES DEFINIDAS:",
-      resultado
-    );
-
-    return resultado;
-  }
-
-  console.warn(
-    "⚠️ Não foi recebido objeto de permissões."
-  );
+  const p = data?.permissoes;
 
   return {
-    ...permissoesIniciais,
+    entrada: p?.entrada === true,
+
+    intervalo_inicio:
+      p?.intervalo_inicio === true,
+
+    intervalo_fim:
+      p?.intervalo_fim === true,
+
+    saida: p?.saida === true,
   };
+}
+
+
+/* =========================================================
+   IDENTIFICAR FALHA DE CONEXÃO
+
+   Utilizado nas consultas de status.
+========================================================= */
+
+function erroDeConexao(error) {
+
+  if (!error?.isAxiosError) {
+    return false;
+  }
+
+  return (
+    !error.response ||
+    [502, 503, 504].includes(
+      error.response.status
+    )
+  );
+}
+
+
+/* =========================================================
+   MENSAGEM DE ERRO
+========================================================= */
+
+function mensagemErro(error, fallback) {
+
+  return (
+    error?.response?.data?.error ||
+    error?.response?.data?.erro ||
+    error?.response?.data?.message ||
+    error?.message ||
+    fallback
+  );
 }
 
 
@@ -163,11 +154,10 @@ function normalizarPermissoes(data) {
 ========================================================= */
 
 export default function EscolherBatida() {
-  const navigate =
-    useNavigate();
 
-  const location =
-    useLocation();
+  const navigate = useNavigate();
+
+  const location = useLocation();
 
 
   /* =======================================================
@@ -175,69 +165,97 @@ export default function EscolherBatida() {
   ======================================================= */
 
   const funcionario =
-    location.state?.funcionario ||
-    null;
+    location.state?.funcionario || null;
+
+  const funcionarioId =
+    Number(funcionario?.id) || null;
 
 
   /* =======================================================
-     EMPRESA
-
-     Para operações ONLINE, a empresa oficial
-     continua sendo a empresa do JWT no backend.
-
-     Aqui usamos empresa_id para:
-     - identidade visual;
-     - separar armazenamento offline;
-     - impedir mistura local entre empresas.
+     EMPRESA DO TERMINAL
   ======================================================= */
 
+  const usuario = useMemo(() => {
+
+    try {
+
+      return JSON.parse(
+        localStorage.getItem("usuario") ||
+        "null"
+      );
+
+    } catch {
+
+      return null;
+    }
+
+  }, []);
+
+
+  const empresaUsuario =
+    Number(usuario?.empresa_id) || null;
+
+  const empresaFuncionario =
+    Number(funcionario?.empresa_id) || null;
+
   const empresaId =
-    Number(
-      funcionario?.empresa_id ||
-      0
-    ) || null;
+
+    usuario?.role === "ponto_empresa" &&
+
+    empresaUsuario &&
+
+    empresaUsuario === empresaFuncionario
+
+      ? empresaUsuario
+      : null;
 
 
   /* =======================================================
      IDENTIDADE DA EMPRESA
   ======================================================= */
 
-  const identidadeEmpresa =
-    useMemo(() => {
-      try {
-        const identidade =
-          localStorage.getItem(
-            "identidade_empresa"
-          );
+  const identidadeEmpresa = useMemo(() => {
 
-        if (identidade) {
-          return JSON.parse(
-            identidade
-          );
-        }
+    try {
 
-        const empresa =
-          localStorage.getItem(
-            "empresa"
-          );
+      const salvo =
+        localStorage.getItem(
+          "identidade_empresa"
+        ) ||
 
-        if (empresa) {
-          return JSON.parse(
-            empresa
-          );
-        }
+        localStorage.getItem("empresa");
 
-        return null;
+      if (!salvo) return null;
 
-      } catch (error) {
-        console.error(
-          "Erro ao carregar identidade:",
-          error
-        );
+      const identidade =
+        JSON.parse(salvo);
+
+      const idIdentidade = Number(
+        identidade?.id ||
+        identidade?.empresa_id
+      );
+
+      if (
+        idIdentidade &&
+        idIdentidade !== empresaId
+      ) {
 
         return null;
       }
-    }, []);
+
+      return identidade;
+
+    } catch (error) {
+
+      console.error(
+        "Erro ao carregar identidade:",
+        error
+      );
+
+      return null;
+    }
+
+  }, [empresaId]);
 
 
   /* =======================================================
@@ -257,30 +275,98 @@ export default function EscolherBatida() {
      FUNDO
   ======================================================= */
 
-  let fundo =
+  const fundoEmpresa =
+
     normalizarUrlImagem(
       identidadeEmpresa?.fundo_url ||
       identidadeEmpresa?.dashboard_background_url
+    ) ||
+
+    (
+      empresaId
+        ? `/api/empresas/${empresaId}/fundo`
+        : null
     );
 
-  if (
-    !fundo &&
-    empresaId
-  ) {
-    fundo =
-      `/api/empresas/${empresaId}/fundo`;
-  }
 
-  fundo =
-    fundo ||
-    fundoPadrao;
+  const [fundoOffline, setFundoOffline] =
+    useState(null);
 
 
   /* =======================================================
-     ESTILO
+     RECUPERAR FUNDO DO CACHE DA HOME
   ======================================================= */
 
+  useEffect(() => {
+
+    let ativo = true;
+
+    async function carregarFundo() {
+
+      if (!empresaId) return;
+
+      try {
+
+        const cache = await caches.open(
+          "dek-identidade-visual-v1"
+        );
+
+        const chave = new URL(
+          `/__dek_cache_identidade__/${empresaId}/fundo`,
+          window.location.origin
+        ).href;
+
+        const resposta =
+          await cache.match(chave);
+
+        if (!resposta) return;
+
+        const blob =
+          await resposta.blob();
+
+        const reader = new FileReader();
+
+        reader.onload = () => {
+
+          if (ativo) {
+
+            setFundoOffline(
+              reader.result
+            );
+          }
+        };
+
+        reader.readAsDataURL(blob);
+
+      } catch (error) {
+
+        console.warn(
+          "Fundo offline indisponível:",
+          error
+        );
+      }
+    }
+
+    setFundoOffline(null);
+
+    carregarFundo();
+
+    return () => {
+
+      ativo = false;
+    };
+
+  }, [empresaId]);
+
+
+  const fundo =
+    fundoOffline ||
+    fundoEmpresa ||
+    fundoPadrao;
+
+
   const estiloBatida = {
+
     "--cor-primaria":
       corPrimaria,
 
@@ -299,51 +385,64 @@ export default function EscolherBatida() {
   const [
     loadingStatus,
     setLoadingStatus,
-  ] =
-    useState(true);
+  ] = useState(true);
 
 
   const [
     registrando,
     setRegistrando,
-  ] =
-    useState(false);
+  ] = useState(false);
 
 
   const [
     permissoes,
     setPermissoes,
-  ] =
-    useState(
-      permissoesIniciais
-    );
+  ] = useState({
+    ...permissoesIniciais,
+  });
 
-
-  /* =======================================================
-     ESTADOS OFFLINE
-  ======================================================= */
 
   const [
     online,
     setOnline,
-  ] =
-    useState(
-      navigator.onLine
-    );
+  ] = useState(
+    navigator.onLine
+  );
 
 
   const [
     pontosPendentes,
     setPontosPendentes,
-  ] =
-    useState(0);
+  ] = useState(0);
 
 
   const [
     modoOfflinePreparado,
     setModoOfflinePreparado,
-  ] =
-    useState(false);
+  ] = useState(false);
+
+
+  const [
+    conflitoPendente,
+    setConflitoPendente,
+  ] = useState(false);
+
+
+  const [
+    mensagemOffline,
+    setMensagemOffline,
+  ] = useState("");
+
+
+  /* =======================================================
+     PROTEÇÃO CONTRA DUPLO CLIQUE
+  ======================================================= */
+
+  const registrandoRef =
+    useRef(false);
+
+  const timerVoltar =
+    useRef(null);
 
 
   /* =======================================================
@@ -353,249 +452,308 @@ export default function EscolherBatida() {
   const [
     modalOpen,
     setModalOpen,
-  ] =
-    useState(false);
+  ] = useState(false);
 
 
   const [
     modalTitulo,
     setModalTitulo,
-  ] =
-    useState("");
+  ] = useState("");
 
 
   const [
     modalTexto,
     setModalTexto,
-  ] =
-    useState("");
+  ] = useState("");
 
 
   const [
     modalErro,
     setModalErro,
-  ] =
-    useState(false);
+  ] = useState(false);
 
 
-  /* =======================================================
-     ABRIR MODAL
-  ======================================================= */
+  const abrirModal = useCallback((
 
-  function abrirModal(
     titulo,
+
     texto,
+
     erro = false
-  ) {
-    setModalTitulo(
-      titulo
-    );
 
-    setModalTexto(
-      texto
-    );
+  ) => {
 
-    setModalErro(
-      erro
-    );
+    setModalTitulo(titulo);
 
-    setModalOpen(
-      true
-    );
-  }
+    setModalTexto(texto);
 
+    setModalErro(erro);
 
-  /* =======================================================
-     FECHAR MODAL
-  ======================================================= */
+    setModalOpen(true);
+
+  }, []);
+
 
   function fecharModal() {
-    setModalOpen(
-      false
-    );
+
+    setModalOpen(false);
   }
 
 
   /* =======================================================
-     CONTAR PONTOS OFFLINE PENDENTES
+     VOLTAR AUTOMATICAMENTE APÓS A BATIDA
+  ======================================================= */
+
+  function voltarAposBatida() {
+
+    clearTimeout(
+      timerVoltar.current
+    );
+
+    timerVoltar.current = setTimeout(
+
+      () => {
+
+        navigate("/ponto", {
+
+          replace: true,
+
+        });
+
+      },
+
+      1400
+    );
+  }
+
+
+  useEffect(() => {
+
+    return () => {
+
+      clearTimeout(
+        timerVoltar.current
+      );
+    };
+
+  }, []);
+
+
+  /* =======================================================
+     CONTAR PONTOS PENDENTES
+
+     Somente da empresa atual.
   ======================================================= */
 
   const atualizarContadorPendentes =
-    useCallback(
-      async () => {
-        try {
-          const quantidade =
-            await contarPontosPendentes();
+    useCallback(async () => {
 
-          setPontosPendentes(
-            quantidade
+      if (!empresaId) return 0;
+
+      try {
+
+        const quantidade =
+          await contarPontosPendentes(
+            empresaId
           );
 
-        } catch (error) {
-          console.error(
-            "❌ Erro ao contar pontos offline:",
-            error
-          );
-        }
-      },
-      []
-    );
+        setPontosPendentes(
+          quantidade
+        );
+
+        return quantidade;
+
+      } catch (error) {
+
+        console.error(
+          "Erro ao contar pontos pendentes:",
+          error
+        );
+
+        return null;
+      }
+
+    }, [empresaId]);
 
 
   /* =======================================================
-     SALVAR ESTADO OFICIAL NO BANCO LOCAL
+     SALVAR ESTADO OFICIAL
 
-     Sempre que conseguimos consultar o servidor,
-     guardamos as permissões atuais.
-
-     Assim, se a internet cair depois,
-     sabemos exatamente em qual estado a jornada
-     estava.
+     Agora salvamos também o horário real
+     de início da jornada.
   ======================================================= */
 
   const salvarEstadoOficialLocal =
-    useCallback(
-      async (
-        novasPermissoes,
-        ultimaBatida = null
-      ) => {
-        if (
-          !empresaId ||
-          !funcionario?.id
-        ) {
-          return;
-        }
+    useCallback(async (data) => {
 
-        try {
-          await salvarEstadoFuncionario({
-            empresa_id:
-              empresaId,
+      if (
+        !empresaId ||
+        !funcionarioId
+      ) {
 
-            funcionario_id:
-              Number(
-                funcionario.id
-              ),
+        return false;
+      }
 
+
+      /* ===================================================
+         VERIFICAR RESPOSTA DO BACKEND
+      =================================================== */
+
+      if (
+        !data?.permissoes ||
+
+        !Object.prototype.hasOwnProperty.call(
+          data,
+          "ultima_batida"
+        ) ||
+
+        !Object.prototype.hasOwnProperty.call(
+          data,
+          "jornada_inicio_ms"
+        )
+      ) {
+
+        console.warn(
+          "Backend não retornou o estado completo da jornada."
+        );
+
+        setModoOfflinePreparado(
+          false
+        );
+
+        return false;
+      }
+
+
+      try {
+
+        await salvarEstadoFuncionario({
+
+          empresa_id:
+            empresaId,
+
+          funcionario_id:
+            funcionarioId,
+
+          ultima_batida:
+            data.ultima_batida,
+
+          permissoes:
+            normalizarPermissoes(data),
+
+          jornada_inicio_ms:
+            data.jornada_inicio_ms,
+
+        });
+
+
+        /* =================================================
+           CONFERIR ESTADO GRAVADO
+        ================================================= */
+
+        const estado =
+          await buscarEstadoFuncionario(
+            empresaId,
+            funcionarioId
+          );
+
+
+        const preparado = Boolean(
+
+          estado &&
+
+          !estado.requer_atualizacao
+
+        );
+
+
+        setModoOfflinePreparado(
+          preparado
+        );
+
+
+        console.log(
+          "Estado oficial salvo:",
+          {
+            empresa_id: empresaId,
+            funcionario_id: funcionarioId,
             ultima_batida:
-              ultimaBatida,
+              estado?.ultima_batida,
 
-            permissoes:
-              novasPermissoes,
-          });
+            jornada_inicio_ms:
+              estado?.jornada_inicio_ms,
 
-          setModoOfflinePreparado(
-            true
-          );
+            preparado,
+          }
+        );
 
-          console.log(
-            "💾 Estado da jornada salvo localmente."
-          );
+        return preparado;
 
-        } catch (error) {
-          console.error(
-            "❌ Erro ao salvar estado local:",
-            error
-          );
-        }
-      },
-      [
-        empresaId,
-        funcionario?.id,
-      ]
-    );
+      } catch (error) {
+
+        console.error(
+          "Erro ao salvar estado oficial:",
+          error
+        );
+
+        setModoOfflinePreparado(
+          false
+        );
+
+        return false;
+      }
+
+    }, [
+      empresaId,
+      funcionarioId,
+    ]);
 
 
   /* =======================================================
      CARREGAR ESTADO OFFLINE
+
+     O offlinePonto.js agora verifica:
+
+     - início real da jornada;
+     - limite de 36 horas;
+     - jornada noturna;
+     - estados antigos sem horário.
   ======================================================= */
 
   const carregarEstadoOffline =
-    useCallback(
-      async () => {
-        if (
-          !empresaId ||
-          !funcionario?.id
-        ) {
-          return false;
-        }
+    useCallback(async () => {
 
-        try {
-          console.log(
-            "=========================================="
-          );
+      if (
+        !empresaId ||
+        !funcionarioId
+      ) {
 
-          console.log(
-            "📴 CARREGANDO ESTADO OFFLINE"
-          );
+        setPermissoes({
+          ...permissoesIniciais,
+        });
 
-          console.log({
-            empresa_id:
-              empresaId,
+        setModoOfflinePreparado(
+          false
+        );
 
-            funcionario_id:
-              funcionario.id,
-          });
+        return false;
+      }
 
-          console.log(
-            "=========================================="
+
+      try {
+
+        const estado =
+          await buscarEstadoFuncionario(
+            empresaId,
+            funcionarioId
           );
 
 
-          const estado =
-            await buscarEstadoFuncionario(
-              empresaId,
-              Number(
-                funcionario.id
-              )
-            );
+        /* =================================================
+           FUNCIONÁRIO NÃO PREPARADO
+        ================================================= */
 
-
-          if (!estado) {
-            console.warn(
-              "⚠️ Funcionário ainda não possui estado offline salvo."
-            );
-
-            setModoOfflinePreparado(
-              false
-            );
-
-            setPermissoes({
-              ...permissoesIniciais,
-            });
-
-            return false;
-          }
-
-
-          const permissoesOffline =
-            estado.permissoes ||
-            calcularPermissoesLocais(
-              estado.ultima_batida
-            );
-
-
-          console.log(
-            "🔓 PERMISSÕES OFFLINE:",
-            permissoesOffline
-          );
-
-
-          setPermissoes(
-            permissoesOffline
-          );
-
-          setModoOfflinePreparado(
-            true
-          );
-
-
-          return true;
-
-        } catch (error) {
-          console.error(
-            "❌ Erro ao carregar estado offline:",
-            error
-          );
+        if (!estado) {
 
           setPermissoes({
             ...permissoesIniciais,
@@ -605,14 +763,116 @@ export default function EscolherBatida() {
             false
           );
 
+          setMensagemOffline(
+            "Funcionário ainda não preparado para o modo offline."
+          );
+
           return false;
         }
-      },
-      [
-        empresaId,
-        funcionario?.id,
-      ]
-    );
+
+
+        /* =================================================
+           ESTADO ANTIGO OU INCONSISTENTE
+        ================================================= */
+
+        if (
+          estado.requer_atualizacao
+        ) {
+
+          setPermissoes({
+            ...permissoesIniciais,
+          });
+
+          setModoOfflinePreparado(
+            false
+          );
+
+          setMensagemOffline(
+
+            estado.motivo ||
+
+            "É necessário atualizar a jornada com o servidor."
+
+          );
+
+          return false;
+        }
+
+
+        /* =================================================
+           ESTADO VÁLIDO
+        ================================================= */
+
+        setPermissoes(
+
+          estado.permissoes || {
+            ...permissoesIniciais,
+          }
+
+        );
+
+
+        setModoOfflinePreparado(
+          true
+        );
+
+
+        setMensagemOffline(
+
+          estado.jornada_expirada
+
+            ? "A jornada anterior ultrapassou 36 horas. Uma nova entrada está disponível."
+
+            : ""
+
+        );
+
+
+        console.log(
+          "Estado offline carregado:",
+          {
+            ultima_batida:
+              estado.ultima_batida,
+
+            jornada_inicio_ms:
+              estado.jornada_inicio_ms,
+
+            jornada_expirada:
+              estado.jornada_expirada,
+
+            permissoes:
+              estado.permissoes,
+          }
+        );
+
+        return true;
+
+      } catch (error) {
+
+        console.error(
+          "Erro ao carregar estado offline:",
+          error
+        );
+
+        setPermissoes({
+          ...permissoesIniciais,
+        });
+
+        setModoOfflinePreparado(
+          false
+        );
+
+        setMensagemOffline(
+          "Não foi possível consultar a jornada local."
+        );
+
+        return false;
+      }
+
+    }, [
+      empresaId,
+      funcionarioId,
+    ]);
 
 
   /* =======================================================
@@ -620,752 +880,630 @@ export default function EscolherBatida() {
   ======================================================= */
 
   const tentarSincronizar =
-    useCallback(
-      async (
-        mostrarMensagem = false
-      ) => {
-        if (
-          !navigator.onLine
-        ) {
-          setOnline(
-            false
-          );
+    useCallback(async () => {
 
-          return {
-            ok: false,
-            motivo:
-              "offline",
-          };
-        }
+      if (!navigator.onLine) {
 
+        return {
 
-        try {
-          console.log(
-            "=========================================="
-          );
+          ok: false,
 
-          console.log(
-            "🔄 VERIFICANDO PONTOS OFFLINE"
-          );
+          motivo: "offline",
 
-          console.log(
-            "=========================================="
-          );
-
-
-          const resultado =
-            await sincronizarPontosOffline();
-
-
-          await atualizarContadorPendentes();
-
-
-          if (
-            resultado?.ok
-          ) {
-            setOnline(
-              true
-            );
-
-
-            if (
-              mostrarMensagem &&
-              Number(
-                resultado?.sincronizados ||
-                0
-              ) > 0
-            ) {
-              abrirModal(
-                "Sincronização concluída",
-
-                `${resultado.sincronizados} ponto(s) offline sincronizado(s) com sucesso.`,
-
-                false
-              );
-            }
-          }
-
-
-          return resultado;
-
-        } catch (error) {
-          console.error(
-            "❌ Erro na sincronização automática:",
-            error
-          );
-
-          return {
-            ok: false,
-            motivo:
-              "erro",
-          };
-        }
-      },
-      [
-        atualizarContadorPendentes,
-      ]
-    );
-
-
-  /* =======================================================
-     SEM FUNCIONÁRIO
-  ======================================================= */
-
-  useEffect(() => {
-    if (
-      !funcionario?.id
-    ) {
-      navigate(
-        "/ponto",
-        {
-          replace: true,
-        }
-      );
-    }
-  }, [
-    funcionario?.id,
-    navigate,
-  ]);
-
-
-  /* =======================================================
-     CARREGAR STATUS DAS BATIDAS
-
-     ONLINE:
-     backend determina o estado oficial.
-
-     OFFLINE:
-     IndexedDB determina o estado conhecido
-     pelo terminal.
-  ======================================================= */
-
-  useEffect(() => {
-    let ativo =
-      true;
-
-
-    async function carregarStatus() {
-      if (
-        !funcionario?.id
-      ) {
-        if (ativo) {
-          setLoadingStatus(
-            false
-          );
-        }
-
-        return;
+        };
       }
 
 
       try {
-        if (ativo) {
-          setLoadingStatus(
-            true
-          );
 
-          setPermissoes({
-            ...permissoesIniciais,
-          });
-        }
+        const resultado =
+          await sincronizarPontosOffline();
 
 
         await atualizarContadorPendentes();
 
 
+        console.log(
+          "Resultado da sincronização:",
+          resultado
+        );
+
+
+        return resultado;
+
+      } catch (error) {
+
+        console.error(
+          "Erro na sincronização:",
+          error
+        );
+
+        return {
+
+          ok: false,
+
+          motivo: "erro",
+
+        };
+      }
+
+    }, [
+      atualizarContadorPendentes,
+    ]);
+
+
+  /* =======================================================
+     SEM FUNCIONÁRIO OU EMPRESA
+  ======================================================= */
+
+  useEffect(() => {
+
+    if (
+      !funcionarioId ||
+      !empresaId
+    ) {
+
+      navigate("/ponto", {
+
+        replace: true,
+
+      });
+    }
+
+  }, [
+    funcionarioId,
+    empresaId,
+    navigate,
+  ]);
+
+
+  /* =======================================================
+     CARREGAR STATUS DA JORNADA
+
+     ONLINE:
+       1. Sincroniza batidas pendentes.
+       2. Consulta estado oficial.
+       3. Salva início da jornada.
+
+     OFFLINE:
+       1. Consulta IndexedDB.
+       2. Valida início da jornada.
+       3. Libera permissões válidas.
+  ======================================================= */
+
+  useEffect(() => {
+
+    let ativo = true;
+
+    let revisao = 0;
+
+
+    async function carregarStatus() {
+
+      if (
+        !funcionarioId ||
+        !empresaId ||
+        registrandoRef.current
+      ) {
+
+        return;
+      }
+
+
+      const revisaoAtual =
+        ++revisao;
+
+
+      const aindaAtivo = () =>
+
+        ativo &&
+
+        revisaoAtual === revisao;
+
+
+      setLoadingStatus(true);
+
+      setConflitoPendente(false);
+
+      setMensagemOffline("");
+
+      setPermissoes({
+        ...permissoesIniciais,
+      });
+
+
+      try {
+
+        await atualizarContadorPendentes();
+
+        if (!aindaAtivo()) return;
+
+
         /* =================================================
-           SEM INTERNET
+           TERMINAL SEM INTERNET
+        ================================================= */
+
+        if (!navigator.onLine) {
+
+          setOnline(false);
+
+          await carregarEstadoOffline();
+
+          return;
+        }
+
+
+        /* =================================================
+           PRIMEIRO SINCRONIZAR
+        ================================================= */
+
+        setOnline(true);
+
+        await tentarSincronizar();
+
+        if (!aindaAtivo()) return;
+
+
+        /* =================================================
+           CONSULTAR ESTADO OFICIAL
+        ================================================= */
+
+        const { data } = await api.get(
+
+          `/ponto/status-batidas/${funcionarioId}`,
+
+          {
+            timeout: 8000,
+          }
+
+        );
+
+
+        if (!aindaAtivo()) return;
+
+
+        if (data?.ok !== true) {
+
+          throw new Error(
+            "O servidor não retornou o estado da jornada."
+          );
+        }
+
+
+        /* =================================================
+           VERIFICAR EMPRESA E FUNCIONÁRIO
         ================================================= */
 
         if (
-          !navigator.onLine
+
+          Number(data.empresa_id) !==
+            empresaId ||
+
+          Number(data.funcionario_id) !==
+            funcionarioId
+
         ) {
-          console.log(
-            "📴 Navegador está offline."
+
+          throw new Error(
+            "Estado retornado não pertence a este funcionário."
+          );
+        }
+
+
+        /* =================================================
+           VERIFICAR PENDÊNCIAS DO FUNCIONÁRIO
+
+           Não substituir a jornada local se ainda
+           existem registros sem confirmação.
+        ================================================= */
+
+        const pendentes =
+          await listarPontosPendentes(
+            empresaId
           );
 
-          setOnline(
+
+        const pendentesFuncionario =
+          pendentes.filter(
+
+            ponto =>
+
+              Number(
+                ponto.funcionario_id
+              ) === funcionarioId
+
+          );
+
+
+        if (!aindaAtivo()) return;
+
+
+        if (
+          pendentesFuncionario.length > 0
+        ) {
+
+          setConflitoPendente(
+            true
+          );
+
+          setModoOfflinePreparado(
             false
           );
 
+          setPermissoes({
+            ...permissoesIniciais,
+          });
 
-          const conseguiu =
-            await carregarEstadoOffline();
 
+          abrirModal(
 
-          if (
-            !conseguiu &&
-            ativo
-          ) {
-            abrirModal(
-              "Terminal offline",
+            "Pontos pendentes",
 
-              "Este funcionário ainda não possui um estado de jornada salvo neste terminal. Conecte à internet pelo menos uma vez antes de usar o ponto offline.",
+            "Existem batidas deste funcionário que ainda não foram confirmadas pelo servidor. Os registros foram preservados e precisam ser conferidos.",
 
-              true
-            );
-          }
+            true
 
+          );
 
           return;
         }
 
 
         /* =================================================
-           ONLINE
-
-           Antes de consultar o estado atual,
-           tentamos enviar pontos que ficaram
-           pendentes.
+           ESTADO CONFIRMADO PELO SERVIDOR
         ================================================= */
 
-        setOnline(
-          true
-        );
+        const novasPermissoes =
+          normalizarPermissoes(data);
 
 
-        await tentarSincronizar(
-          false
-        );
-
-
-        console.log(
-          "=========================================="
-        );
-
-        console.log(
-          "🔎 CONSULTANDO STATUS"
-        );
-
-        console.log({
-          funcionario_id:
-            funcionario.id,
-
-          empresa_id_front:
-            empresaId,
-        });
-
-        console.log(
-          "=========================================="
-        );
-
-
-        const { data } =
-          await api.get(
-            `/ponto/status-batidas/${funcionario.id}`
-          );
-
-
-        if (!ativo) {
-          return;
-        }
-
-
-        console.log(
-          "=========================================="
-        );
-
-        console.log(
-          "📥 STATUS RECEBIDO DO BACKEND:"
-        );
-
-        console.log(
+        await salvarEstadoOficialLocal(
           data
         );
 
-        console.log(
-          "=========================================="
-        );
 
-
-        const novasPermissoes =
-          normalizarPermissoes(
-            data
-          );
+        if (!aindaAtivo()) return;
 
 
         setPermissoes(
           novasPermissoes
         );
 
+        setOnline(true);
 
-        /*
-          Precisamos guardar qual foi a última
-          batida para conseguir recalcular as
-          permissões posteriormente.
-
-          O controller pode retornar ultima_batida.
-          Caso não retorne, tentamos obter pelo
-          próximo tipo ou pelas batidas retornadas.
-        */
-
-        let ultimaBatida =
-          data?.ultima_batida ||
-          null;
-
-
-        if (
-          !ultimaBatida &&
-          Array.isArray(
-            data?.batidas
-          ) &&
-          data.batidas.length
-        ) {
-          ultimaBatida =
-            data.batidas[
-              data.batidas.length - 1
-            ]?.tipo ||
-            null;
-        }
-
-
-        await salvarEstadoOficialLocal(
-          novasPermissoes,
-          ultimaBatida
-        );
-
-
-        setOnline(
-          true
-        );
 
       } catch (error) {
+
+        if (!aindaAtivo()) return;
+
+
         console.error(
-          "❌ Erro ao consultar status:",
+          "Erro ao consultar jornada:",
           error
         );
 
-        console.error(
-          "RESPOSTA:",
-          error?.response?.data
-        );
 
+        /* =================================================
+           SERVIDOR INDISPONÍVEL
 
-        if (!ativo) {
-          return;
-        }
-
-
-        /*
-          IMPORTANTE:
-
-          Se houve uma resposta HTTP do backend,
-          significa que o servidor está acessível.
-
-          Exemplo:
-          401
-          403
-          404
-          500
-
-          Isso NÃO deve ativar modo offline.
-        */
+           A consulta de status não altera o banco.
+           Podemos usar o estado local.
+        ================================================= */
 
         if (
-          error?.response
+          erroDeConexao(error)
         ) {
-          setOnline(
-            true
-          );
 
-          setPermissoes({
-            ...permissoesIniciais,
-          });
+          setOnline(false);
 
-
-          abrirModal(
-            "Atenção",
-
-            error?.response?.data?.error ||
-            error?.response?.data?.erro ||
-            error?.response?.data?.message ||
-            "Não foi possível verificar o status das batidas.",
-
-            true
-          );
+          await carregarEstadoOffline();
 
           return;
         }
 
 
-        /*
-          Não houve resposta do servidor.
+        /* =================================================
+           ERRO DE AUTORIZAÇÃO OU VALIDAÇÃO
+        ================================================= */
 
-          Pode ser:
-          - internet caiu;
-          - backend inacessível;
-          - rede local caiu.
+        setPermissoes({
+          ...permissoesIniciais,
+        });
 
-          Neste caso podemos usar o estado local.
-        */
-
-        console.warn(
-          "📴 Servidor não respondeu. Tentando modo offline."
-        );
-
-
-        setOnline(
+        setModoOfflinePreparado(
           false
         );
 
 
-        const conseguiu =
-          await carregarEstadoOffline();
+        abrirModal(
 
+          "Atenção",
 
-        if (!conseguiu) {
-          setPermissoes({
-            ...permissoesIniciais,
-          });
+          mensagemErro(
+            error,
+            "Não foi possível consultar as batidas."
+          ),
 
+          true
 
-          abrirModal(
-            "Terminal offline",
+        );
 
-            "Não foi possível acessar o servidor e este funcionário ainda não está preparado para registrar ponto offline neste terminal.",
-
-            true
-          );
-        }
 
       } finally {
-        if (ativo) {
-          setLoadingStatus(
-            false
-          );
+
+        if (aindaAtivo()) {
+
+          setLoadingStatus(false);
         }
       }
     }
 
+
+    /* =====================================================
+       EXECUTAR AO ABRIR A TELA
+    ===================================================== */
 
     carregarStatus();
 
 
-    return () => {
-      ativo =
-        false;
-    };
+    /* =====================================================
+       EXECUTAR QUANDO A CONEXÃO MUDAR
+    ===================================================== */
 
-  }, [
-    funcionario?.id,
-    empresaId,
-    atualizarContadorPendentes,
-    carregarEstadoOffline,
-    salvarEstadoOficialLocal,
-    tentarSincronizar,
-  ]);
-
-
-  /* =======================================================
-     DETECTAR INTERNET CAINDO / VOLTANDO
-  ======================================================= */
-
-  useEffect(() => {
-    async function ficouOffline() {
-      console.log(
-        "=========================================="
-      );
-
-      console.log(
-        "📴 INTERNET DESCONECTADA"
-      );
-
-      console.log(
-        "=========================================="
-      );
-
+    function conexaoAlterada() {
 
       setOnline(
-        false
+        navigator.onLine
       );
 
-
-      await carregarEstadoOffline();
-
-
-      await atualizarContadorPendentes();
+      carregarStatus();
     }
-
-
-    async function ficouOnline() {
-      console.log(
-        "=========================================="
-      );
-
-      console.log(
-        "🌐 INTERNET RESTABELECIDA"
-      );
-
-      console.log(
-        "=========================================="
-      );
-
-
-      /*
-        Primeiro marcamos como conectado.
-        A API posteriormente confirma se o
-        servidor realmente está acessível.
-      */
-
-      setOnline(
-        true
-      );
-
-
-      const resultado =
-        await tentarSincronizar(
-          false
-        );
-
-
-      await atualizarContadorPendentes();
-
-
-      if (
-        resultado?.ok &&
-        Number(
-          resultado?.sincronizados ||
-          0
-        ) > 0
-      ) {
-        abrirModal(
-          "Pontos sincronizados!",
-
-          `${resultado.sincronizados} ponto(s) registrado(s) offline foram enviados ao servidor.`,
-
-          false
-        );
-      }
-
-
-      /*
-        Após sincronizar, buscamos novamente
-        o estado oficial do funcionário atual.
-      */
-
-      if (
-        resultado?.ok &&
-        funcionario?.id
-      ) {
-        try {
-          const { data } =
-            await api.get(
-              `/ponto/status-batidas/${funcionario.id}`
-            );
-
-
-          const novasPermissoes =
-            normalizarPermissoes(
-              data
-            );
-
-
-          setPermissoes(
-            novasPermissoes
-          );
-
-
-          let ultimaBatida =
-            data?.ultima_batida ||
-            null;
-
-
-          if (
-            !ultimaBatida &&
-            Array.isArray(
-              data?.batidas
-            ) &&
-            data.batidas.length
-          ) {
-            ultimaBatida =
-              data.batidas[
-                data.batidas.length - 1
-              ]?.tipo ||
-              null;
-          }
-
-
-          await salvarEstadoOficialLocal(
-            novasPermissoes,
-            ultimaBatida
-          );
-
-        } catch (error) {
-          console.error(
-            "Erro ao atualizar status após sincronização:",
-            error
-          );
-        }
-      }
-    }
-
-
-    window.addEventListener(
-      "offline",
-      ficouOffline
-    );
 
 
     window.addEventListener(
       "online",
-      ficouOnline
+      conexaoAlterada
     );
 
-
-    return () => {
-      window.removeEventListener(
-        "offline",
-        ficouOffline
-      );
-
-      window.removeEventListener(
-        "online",
-        ficouOnline
-      );
-    };
-
-  }, [
-    funcionario?.id,
-    carregarEstadoOffline,
-    atualizarContadorPendentes,
-    tentarSincronizar,
-    salvarEstadoOficialLocal,
-  ]);
-
-
-  /* =======================================================
-     BATER PONTO OFFLINE
-  ======================================================= */
-
-  async function baterPontoOffline(
-    tipo
-  ) {
-    if (
-      !empresaId
-    ) {
-      throw new Error(
-        "Empresa não identificada para o modo offline."
-      );
-    }
-
-
-    if (
-      !funcionario?.id
-    ) {
-      throw new Error(
-        "Funcionário não identificado."
-      );
-    }
-
-
-    if (
-      !modoOfflinePreparado
-    ) {
-      throw new Error(
-        "Este funcionário ainda não está preparado para registrar ponto offline neste terminal."
-      );
-    }
-
-
-    if (
-      permissoes[tipo] !== true
-    ) {
-      throw new Error(
-        "Esta batida não está liberada neste momento."
-      );
-    }
-
-
-    console.log(
-      "=========================================="
-    );
-
-    console.log(
-      "📴 SALVANDO BATIDA OFFLINE"
-    );
-
-    console.log({
-      empresa_id:
-        empresaId,
-
-      funcionario_id:
-        funcionario.id,
-
-      funcionario_nome:
-        funcionario.nome,
-
-      tipo,
-    });
-
-    console.log(
-      "=========================================="
+    window.addEventListener(
+      "offline",
+      conexaoAlterada
     );
 
 
     /* =====================================================
-       SALVAR PONTO NA FILA LOCAL
+       ATUALIZAR PERMISSÕES OFFLINE
+
+       Verifica se a jornada expirou enquanto
+       a tela permaneceu aberta.
+    ===================================================== */
+
+    const intervalo = setInterval(
+
+      () => {
+
+        if (
+
+          ativo &&
+
+          !navigator.onLine &&
+
+          !registrandoRef.current
+
+        ) {
+
+          carregarEstadoOffline();
+        }
+
+      },
+
+      30000
+    );
+
+
+    return () => {
+
+      ativo = false;
+
+      revisao++;
+
+      clearInterval(intervalo);
+
+
+      window.removeEventListener(
+        "online",
+        conexaoAlterada
+      );
+
+
+      window.removeEventListener(
+        "offline",
+        conexaoAlterada
+      );
+    };
+
+  }, [
+
+    funcionarioId,
+
+    empresaId,
+
+    atualizarContadorPendentes,
+
+    carregarEstadoOffline,
+
+    salvarEstadoOficialLocal,
+
+    tentarSincronizar,
+
+    abrirModal,
+
+  ]);
+
+
+  /* =======================================================
+     REGISTRAR PONTO OFFLINE
+
+     O novo offlinePonto.js grava a batida
+     e atualiza a jornada na mesma transação.
+  ======================================================= */
+
+  async function baterPontoOffline(tipo) {
+
+    if (
+      !empresaId ||
+      !funcionarioId
+    ) {
+
+      throw new Error(
+        "Empresa ou funcionário não identificado."
+      );
+    }
+
+
+    /* =====================================================
+       CONSULTAR ESTADO ATUAL DO INDEXEDDB
+
+       Não depender somente do state do React.
+    ===================================================== */
+
+    const estado =
+      await buscarEstadoFuncionario(
+
+        empresaId,
+
+        funcionarioId
+
+      );
+
+
+    if (!estado) {
+
+      throw new Error(
+        "Funcionário ainda não preparado para o modo offline."
+      );
+    }
+
+
+    if (
+      estado.requer_atualizacao
+    ) {
+
+      throw new Error(
+
+        estado.motivo ||
+
+        "Atualize a jornada com o servidor."
+
+      );
+    }
+
+
+    if (
+      estado.permissoes?.[tipo] !== true
+    ) {
+
+      setPermissoes(
+
+        estado.permissoes || {
+          ...permissoesIniciais,
+        }
+
+      );
+
+      throw new Error(
+        "Esta batida não está liberada na jornada atual."
+      );
+    }
+
+
+    /* =====================================================
+       GRAVAR PONTO
+
+       Só retorna após a transação ser concluída.
     ===================================================== */
 
     const ponto =
       await salvarPontoOffline({
+
         empresa_id:
           empresaId,
 
         funcionario_id:
-          Number(
-            funcionario.id
-          ),
+          funcionarioId,
 
         funcionario_nome:
           funcionario.nome ||
           "Funcionário",
 
         tipo,
+
       });
 
 
     console.log(
-      "💾 PONTO SALVO NO INDEXEDDB:",
+      "Ponto gravado no IndexedDB:",
       ponto
     );
 
 
     /* =====================================================
-       ATUALIZAR ESTADO DA JORNADA LOCAL
+       RECUPERAR NOVO ESTADO
 
-       Exemplo:
-
-       entrada
-         ↓
-       intervalo e saída liberados
+       Não precisamos gravar novamente.
     ===================================================== */
 
-    const novoEstado =
-      await atualizarEstadoAposBatidaOffline({
-        empresa_id:
+    try {
+
+      const novoEstado =
+        await buscarEstadoFuncionario(
+
           empresaId,
 
-        funcionario_id:
-          Number(
-            funcionario.id
-          ),
+          funcionarioId
 
-        tipo,
-      });
+        );
 
 
-    if (
-      novoEstado?.permissoes
-    ) {
       setPermissoes(
-        novoEstado.permissoes
+
+        novoEstado?.permissoes || {
+
+          ...permissoesIniciais,
+
+        }
+
       );
-    } else {
-      setPermissoes(
-        calcularPermissoesLocais(
-          tipo
+
+
+      setModoOfflinePreparado(
+
+        Boolean(
+
+          novoEstado &&
+
+          !novoEstado.requer_atualizacao
+
         )
+
       );
+
+    } catch (error) {
+
+      /*
+        O ponto já foi gravado.
+        Não transformar a falha de leitura
+        posterior em falha da marcação.
+      */
+
+      console.warn(
+        "Ponto salvo, mas não foi possível atualizar a tela:",
+        error
+      );
+
+      setPermissoes({
+        ...permissoesIniciais,
+      });
     }
 
 
@@ -1377,76 +1515,74 @@ export default function EscolherBatida() {
 
 
   /* =======================================================
-     BATER PONTO
+     REGISTRAR PONTO
   ======================================================= */
 
-  async function baterPonto(
-    tipo
-  ) {
-    /* =====================================================
-       BLOQUEAR DUPLO CLIQUE
-    ===================================================== */
+  async function baterPonto(tipo) {
 
     if (
-      registrando ||
-      loadingStatus
+
+      registrandoRef.current ||
+
+      loadingStatus ||
+
+      conflitoPendente
+
     ) {
+
       return;
     }
 
-
-    /* =====================================================
-       VERIFICAR PERMISSÃO LOCAL
-    ===================================================== */
 
     if (
       permissoes[tipo] !== true
     ) {
-      console.warn(
-        "⚠️ Batida bloqueada:",
-        {
-          tipo,
-          permissoes,
-        }
-      );
 
       return;
     }
 
-
-    /* =====================================================
-       FUNCIONÁRIO
-    ===================================================== */
 
     if (
-      !funcionario?.id
+      !empresaId ||
+      !funcionarioId
     ) {
+
       abrirModal(
+
         "Atenção",
-        "Funcionário não identificado.",
+
+        "Empresa ou funcionário não identificado.",
+
         true
+
       );
 
       return;
     }
+
+
+    registrandoRef.current = true;
+
+    setRegistrando(true);
+
+
+    let registrado = false;
+
+    let respostaOnlineRecebida = false;
 
 
     try {
-      setRegistrando(
-        true
-      );
-
 
       /* ===================================================
-         NAVEGADOR JÁ SABE QUE ESTÁ OFFLINE
+         REGISTRAR OFFLINE
       =================================================== */
 
       if (
-        !navigator.onLine
+        !navigator.onLine ||
+        !online
       ) {
-        setOnline(
-          false
-        );
+
+        setOnline(false);
 
 
         await baterPontoOffline(
@@ -1454,452 +1590,236 @@ export default function EscolherBatida() {
         );
 
 
+        registrado = true;
+
+
         abrirModal(
+
           "Ponto salvo offline!",
 
-          `${nomesBatidas[tipo]} registrada neste dispositivo. O ponto será enviado automaticamente quando a internet voltar.`,
+          `${nomesBatidas[tipo]} registrada neste dispositivo. O ponto será enviado quando a conexão voltar.`,
 
           false
+
         );
 
 
-        /*
-          Mantemos o mesmo comportamento
-          da tela original.
-        */
-
-        setTimeout(
-          () => {
-            navigate(
-              "/ponto",
-              {
-                replace: true,
-              }
-            );
-          },
-          1400
-        );
-
+        voltarAposBatida();
 
         return;
       }
 
 
       /* ===================================================
-         TENTAR REGISTRAR ONLINE
+         REGISTRAR ONLINE
       =================================================== */
 
-      const payload = {
-        funcionario_id:
-          Number(
-            funcionario.id
-          ),
-
-        tipo:
-          tipo,
-      };
-
-
-      console.log(
-        "=========================================="
-      );
-
-      console.log(
-        "📤 REGISTRANDO PONTO ONLINE:"
-      );
-
-      console.log(
-        payload
-      );
-
-      console.log(
-        "PERMISSÕES ATUAIS:"
-      );
-
-      console.log(
-        permissoes
-      );
-
-      console.log(
-        "=========================================="
-      );
+      let data;
 
 
       try {
-        const { data } =
+
+        const resposta =
           await api.post(
+
             "/ponto/bater",
-            payload
+
+            {
+              funcionario_id:
+                funcionarioId,
+
+              tipo,
+            },
+
+            {
+              timeout: 10000,
+            }
+
           );
 
+        data = resposta.data;
 
-        console.log(
-          "=========================================="
-        );
+        respostaOnlineRecebida = true;
 
-        console.log(
-          "✅ PONTO REGISTRADO ONLINE:"
-        );
-
-        console.log(
-          data
-        );
-
-        console.log(
-          "=========================================="
-        );
-
-
-        setOnline(
-          true
-        );
-
-
-        /* =================================================
-           ATUALIZAR PERMISSÕES
-        ================================================= */
-
-        let novasPermissoes =
-          null;
-
-
-        if (
-          data?.permissoes
-        ) {
-          novasPermissoes =
-            normalizarPermissoes(
-              data
-            );
-
-
-          setPermissoes(
-            novasPermissoes
-          );
-        }
-
-
-        /*
-          Se por algum motivo o backend não
-          devolver permissoes, calculamos apenas
-          para o backup local.
-
-          A próxima consulta ao servidor continuará
-          sendo a fonte oficial.
-        */
-
-        if (!novasPermissoes) {
-          novasPermissoes =
-            calcularPermissoesLocais(
-              tipo
-            );
-        }
-
-
-        /* =================================================
-           SALVAR ESTADO PARA FUTURO USO OFFLINE
-        ================================================= */
-
-        await salvarEstadoOficialLocal(
-          novasPermissoes,
-          tipo
-        );
-
-
-        abrirModal(
-          "Ponto registrado!",
-
-          data?.message ||
-          data?.mensagem ||
-          `${nomesBatidas[tipo]} registrado com sucesso.`,
-
-          false
-        );
-
-
-        /* =================================================
-           VOLTAR PARA TELA INICIAL
-        ================================================= */
-
-        setTimeout(
-          () => {
-            navigate(
-              "/ponto",
-              {
-                replace: true,
-              }
-            );
-          },
-          1400
-        );
-
-
-        return;
 
       } catch (errorOnline) {
-        console.error(
-          "=========================================="
-        );
-
-        console.error(
-          "❌ ERRO NA TENTATIVA ONLINE:"
-        );
-
-        console.error(
-          errorOnline
-        );
-
-        console.error(
-          "=========================================="
-        );
-
 
         /* =================================================
-           SERVIDOR RESPONDEU
+           RESPOSTA PERDIDA OU TEMPO ESGOTADO
 
-           Se recebemos status HTTP, não é uma simples
-           queda de internet.
+           O servidor pode ter recebido a batida.
 
-           Pode ser:
-           400
-           401
-           403
-           500 etc.
-
-           NÃO devemos transformar uma rejeição do
-           servidor em ponto offline.
+           Não criar automaticamente outra marcação
+           sem a proteção de UUID compartilhado.
         ================================================= */
 
         if (
-          errorOnline?.response
+          erroDeConexao(errorOnline)
         ) {
-          setOnline(
-            true
-          );
 
+          setOnline(false);
 
-          if (
-            errorOnline
-              ?.response
-              ?.data
-              ?.permissoes
-          ) {
-            setPermissoes(
-              normalizarPermissoes(
-                errorOnline.response.data
-              )
-            );
-          }
-
-
-          throw errorOnline;
-        }
-
-
-        /* =================================================
-           SERVIDOR NÃO RESPONDEU
-
-           Neste caso podemos cair para o modo offline.
-        ================================================= */
-
-        console.warn(
-          "📴 Servidor não respondeu."
-        );
-
-        console.warn(
-          "💾 Tentando registrar localmente..."
-        );
-
-
-        setOnline(
-          false
-        );
-
-
-        /*
-          Antes de salvar, verificamos se existe
-          estado local válido.
-        */
-
-        const estadoExiste =
-          await carregarEstadoOffline();
-
-
-        if (!estadoExiste) {
           throw new Error(
-            "Servidor indisponível e este funcionário ainda não possui estado offline salvo neste terminal."
+
+            "Não foi possível confirmar o registro no servidor. Confira a batida antes de tentar novamente, para evitar duplicidade."
+
           );
         }
 
 
-        /*
-          IMPORTANTE:
-
-          carregarEstadoOffline atualizou o state
-          do React, mas setState é assíncrono.
-
-          Portanto precisamos consultar diretamente
-          o IndexedDB para validar a permissão.
-        */
-
-        const estadoAtual =
-          await buscarEstadoFuncionario(
-            empresaId,
-            Number(
-              funcionario.id
-            )
-          );
-
-
-        const permissoesAtuais =
-          estadoAtual?.permissoes ||
-          calcularPermissoesLocais(
-            estadoAtual?.ultima_batida
-          );
-
-
-        if (
-          permissoesAtuais?.[tipo] !==
-          true
-        ) {
-          throw new Error(
-            "Esta batida não está liberada no estado offline atual."
-          );
-        }
-
-
-        /* =================================================
-           SALVAR OFFLINE
-
-           Aqui fazemos diretamente para evitar depender
-           do state do React que pode ainda estar sendo
-           atualizado.
-        ================================================= */
-
-        const ponto =
-          await salvarPontoOffline({
-            empresa_id:
-              empresaId,
-
-            funcionario_id:
-              Number(
-                funcionario.id
-              ),
-
-            funcionario_nome:
-              funcionario.nome ||
-              "Funcionário",
-
-            tipo,
-          });
-
-
-        console.log(
-          "💾 Ponto salvo após falha da rede:",
-          ponto
-        );
-
-
-        const novoEstado =
-          await atualizarEstadoAposBatidaOffline({
-            empresa_id:
-              empresaId,
-
-            funcionario_id:
-              Number(
-                funcionario.id
-              ),
-
-            tipo,
-          });
-
-
-        if (
-          novoEstado?.permissoes
-        ) {
-          setPermissoes(
-            novoEstado.permissoes
-          );
-        }
-
-
-        await atualizarContadorPendentes();
-
-
-        abrirModal(
-          "Ponto salvo offline!",
-
-          `${nomesBatidas[tipo]} registrada neste dispositivo. O ponto será sincronizado quando o servidor voltar a responder.`,
-
-          false
-        );
-
-
-        setTimeout(
-          () => {
-            navigate(
-              "/ponto",
-              {
-                replace: true,
-              }
-            );
-          },
-          1400
-        );
-
-
-        return;
+        throw errorOnline;
       }
 
+
+      /* ===================================================
+         CONFERIR RESPOSTA
+      =================================================== */
+
+      if (
+        data?.ok !== true
+      ) {
+
+        throw new Error(
+
+          data?.error ||
+
+          "O servidor não confirmou a marcação."
+
+        );
+      }
+
+
+      registrado = true;
+
+      setOnline(true);
+
+
+      /* ===================================================
+         SALVAR ESTADO OFICIAL
+
+         Incluindo jornada_inicio_ms.
+      =================================================== */
+
+      const novasPermissoes =
+        normalizarPermissoes(data);
+
+
+      setPermissoes(
+        novasPermissoes
+      );
+
+
+      await salvarEstadoOficialLocal(
+        data
+      );
+
+
+      abrirModal(
+
+        "Ponto registrado!",
+
+        data?.message ||
+
+        data?.mensagem ||
+
+        `${nomesBatidas[tipo]} registrada com sucesso.`,
+
+        false
+
+      );
+
+
+      voltarAposBatida();
+
+
     } catch (error) {
-      console.error(
-        "=========================================="
-      );
 
       console.error(
-        "❌ ERRO AO REGISTRAR PONTO:"
-      );
-
-      console.error(
+        "Erro ao registrar ponto:",
         error
-      );
-
-      console.error(
-        "RESPOSTA:",
-        error?.response?.data
-      );
-
-      console.error(
-        "=========================================="
       );
 
 
       if (
         error?.response?.data?.permissoes
       ) {
+
         setPermissoes(
+
           normalizarPermissoes(
             error.response.data
           )
+
         );
       }
 
 
-      abrirModal(
-        "Não foi possível registrar",
+      if (registrado) {
 
-        error?.response?.data?.error ||
-        error?.response?.data?.erro ||
-        error?.response?.data?.message ||
-        error?.message ||
-        "Erro ao registrar ponto.",
+        abrirModal(
+
+          "Ponto registrado!",
+
+          "A batida foi registrada, mas não foi possível atualizar todas as informações da tela.",
+
+          false
+
+        );
+
+        voltarAposBatida();
+
+        return;
+      }
+
+
+      /*
+        Quando não há confirmação de uma
+        tentativa online, bloqueamos uma
+        repetição imediata na mesma tela.
+      */
+
+      if (
+        !respostaOnlineRecebida &&
+        online
+      ) {
+
+        setPermissoes({
+          ...permissoesIniciais,
+        });
+      }
+
+
+      abrirModal(
+
+        "Não foi possível confirmar",
+
+        mensagemErro(
+
+          error,
+
+          "Erro ao registrar ponto."
+
+        ),
 
         true
+
       );
 
+
     } finally {
-      setRegistrando(
-        false
-      );
+
+      /*
+        Após uma batida bem-sucedida,
+        mantém os botões bloqueados até
+        voltar à tela inicial.
+      */
+
+      if (!registrado) {
+
+        registrandoRef.current = false;
+
+        setRegistrando(false);
+      }
     }
   }
 
@@ -1909,12 +1829,19 @@ export default function EscolherBatida() {
   ======================================================= */
 
   function voltar() {
-    navigate(
-      "/ponto",
-      {
-        replace: true,
-      }
-    );
+
+    if (
+      registrandoRef.current
+    ) {
+
+      return;
+    }
+
+    navigate("/ponto", {
+
+      replace: true,
+
+    });
   }
 
 
@@ -1923,10 +1850,49 @@ export default function EscolherBatida() {
   ======================================================= */
 
   if (
-    !funcionario?.id
+    !funcionarioId ||
+    !empresaId
   ) {
+
     return null;
   }
+
+
+  /* =======================================================
+     CONFIGURAÇÃO DOS BOTÕES
+  ======================================================= */
+
+  const botoes = [
+
+    {
+      tipo: "entrada",
+      classe: "entrada",
+      texto: "Entrada",
+      Icone: FaSignInAlt,
+    },
+
+    {
+      tipo: "intervalo_inicio",
+      classe: "intervalo",
+      texto: "Intervalo",
+      Icone: FaCoffee,
+    },
+
+    {
+      tipo: "intervalo_fim",
+      classe: "retorno",
+      texto: "Retorno",
+      Icone: FaUndoAlt,
+    },
+
+    {
+      tipo: "saida",
+      classe: "saida",
+      texto: "Saída",
+      Icone: FaSignOutAlt,
+    },
+
+  ];
 
 
   /* =======================================================
@@ -1934,23 +1900,18 @@ export default function EscolherBatida() {
   ======================================================= */
 
   return (
+
     <div
       className="batida"
-      style={
-        estiloBatida
-      }
+      style={estiloBatida}
     >
 
-      <main
-        className="batida-container"
-      >
+      <main className="batida-container">
 
-        {/* =================================================
+
+        {/* ================================================
             STATUS DA CONEXÃO
-
-            Mantido inline para não exigir alteração
-            imediata no CSS.
-        ================================================= */}
+        ================================================ */}
 
         <div
           style={{
@@ -1960,405 +1921,398 @@ export default function EscolherBatida() {
             marginBottom: "14px",
           }}
         >
+
           <div
             style={{
               display: "inline-flex",
               alignItems: "center",
               gap: "7px",
-              padding:
-                "7px 13px",
-              borderRadius:
-                "999px",
-              fontSize:
-                "13px",
-              fontWeight:
-                "700",
+              padding: "7px 13px",
+              borderRadius: "999px",
+              fontSize: "13px",
+              fontWeight: "700",
 
               background:
+
                 online
+
                   ? "rgba(30, 150, 80, 0.15)"
+
                   : "rgba(220, 60, 60, 0.18)",
 
               color:
+
                 online
+
                   ? "#1f8f50"
+
                   : "#c73535",
 
               border:
+
                 online
+
                   ? "1px solid rgba(30, 150, 80, 0.25)"
+
                   : "1px solid rgba(220, 60, 60, 0.30)",
             }}
           >
+
             <FaWifi />
 
             {
               online
                 ? "Online"
-                : "Sem internet"
+                : "Sem conexão com o servidor"
             }
+
           </div>
+
         </div>
 
 
-        {/* =================================================
+        {/* ================================================
             PONTOS PENDENTES
-        ================================================= */}
+        ================================================ */}
 
-        {
-          pontosPendentes > 0 &&
-          (
-            <div
-              style={{
-                width: "100%",
-                boxSizing:
-                  "border-box",
-                marginBottom:
-                  "14px",
-                padding:
-                  "10px 14px",
-                borderRadius:
-                  "10px",
-                textAlign:
-                  "center",
-                fontSize:
-                  "13px",
-                fontWeight:
-                  "700",
-                background:
-                  "rgba(255, 193, 7, 0.15)",
-                border:
-                  "1px solid rgba(255, 193, 7, 0.30)",
-                color:
-                  "#8a6500",
-              }}
-            >
-              {
-                pontosPendentes === 1
-                  ? "1 ponto aguardando sincronização"
-                  : `${pontosPendentes} pontos aguardando sincronização`
-              }
-            </div>
-          )
-        }
+        {pontosPendentes > 0 && (
+
+          <div
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              marginBottom: "14px",
+              padding: "10px 14px",
+              borderRadius: "10px",
+              textAlign: "center",
+              fontSize: "13px",
+              fontWeight: "700",
+              background:
+                "rgba(255, 193, 7, 0.15)",
+              border:
+                "1px solid rgba(255, 193, 7, 0.30)",
+              color: "#8a6500",
+            }}
+          >
+
+            {
+              pontosPendentes === 1
+
+                ? "1 ponto aguardando sincronização"
+
+                : `${pontosPendentes} pontos aguardando sincronização`
+            }
+
+          </div>
+
+        )}
 
 
-        {/* =================================================
+        {/* ================================================
+            CONFLITO DE SINCRONIZAÇÃO
+        ================================================ */}
+
+        {conflitoPendente && (
+
+          <div
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              padding: "12px",
+              marginBottom: "14px",
+              borderRadius: "10px",
+              textAlign: "center",
+              background:
+                "rgba(220, 60, 60, 0.15)",
+              color: "#c73535",
+              fontSize: "13px",
+              fontWeight: "700",
+            }}
+          >
+
+            Existem registros pendentes que
+            precisam ser conferidos.
+
+          </div>
+
+        )}
+
+
+        {/* ================================================
+            AVISO SOBRE JORNADA OFFLINE
+        ================================================ */}
+
+        {!online && mensagemOffline && (
+
+          <div
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              padding: "12px",
+              marginBottom: "14px",
+              borderRadius: "10px",
+              textAlign: "center",
+              background:
+                "rgba(255, 193, 7, 0.15)",
+              color: "#8a6500",
+              fontSize: "13px",
+              fontWeight: "700",
+            }}
+          >
+
+            {mensagemOffline}
+
+          </div>
+
+        )}
+
+
+        {/* ================================================
             CABEÇALHO
-        ================================================= */}
+        ================================================ */}
 
-        <div
-          className="batida-cabecalho"
-        >
+        <div className="batida-cabecalho">
 
           <h2>
 
             Olá,{" "}
 
             <span>
+
               {
                 funcionario.nome ||
                 "Funcionário"
               }
+
             </span>
 
           </h2>
 
 
           <p>
+
             {
+
               loadingStatus
+
                 ? "Verificando batidas disponíveis..."
-                : online
-                  ? "Qual ponto deseja registrar?"
-                  : modoOfflinePreparado
-                    ? "Modo offline: escolha o ponto que deseja registrar."
-                    : "Modo offline indisponível para este funcionário."
+
+                : conflitoPendente
+
+                  ? "Aguardando conferência da sincronização."
+
+                  : online
+
+                    ? "Qual ponto deseja registrar?"
+
+                    : modoOfflinePreparado
+
+                      ? "Modo offline: escolha o ponto que deseja registrar."
+
+                      : "Modo offline indisponível para este funcionário."
+
             }
+
           </p>
 
         </div>
 
 
-        {/* =================================================
-            BOTÕES
-        ================================================= */}
+        {/* ================================================
+            BOTÕES DE BATIDA
+        ================================================ */}
 
-        <div
-          className="botoes"
-        >
+        <div className="botoes">
 
-          {/* ===============================================
-              ENTRADA
-          =============================================== */}
+          {botoes.map(({
 
-          <button
-            type="button"
+            tipo,
 
-            className={
-              `btn entrada ${
-                !permissoes.entrada
-                  ? "disabled"
-                  : ""
-              }`
-            }
+            classe,
 
-            disabled={
-              permissoes.entrada !== true ||
+            texto,
+
+            Icone,
+
+          }) => {
+
+            const desabilitado =
+
+              permissoes[tipo] !== true ||
+
               loadingStatus ||
-              registrando
-            }
 
-            onClick={() =>
-              baterPonto(
-                "entrada"
-              )
-            }
-          >
+              registrando ||
 
-            <FaSignInAlt
-              className="icon"
-            />
-
-            <span>
-              Entrada
-            </span>
-
-          </button>
+              conflitoPendente;
 
 
-          {/* ===============================================
-              INTERVALO
-          =============================================== */}
+            return (
 
-          <button
-            type="button"
+              <button
 
-            className={
-              `btn intervalo ${
-                !permissoes.intervalo_inicio
-                  ? "disabled"
-                  : ""
-              }`
-            }
+                key={tipo}
 
-            disabled={
-              permissoes.intervalo_inicio !== true ||
-              loadingStatus ||
-              registrando
-            }
+                type="button"
 
-            onClick={() =>
-              baterPonto(
-                "intervalo_inicio"
-              )
-            }
-          >
+                className={
 
-            <FaCoffee
-              className="icon"
-            />
+                  `btn ${classe} ${
+                    desabilitado
+                      ? "disabled"
+                      : ""
+                  }`
 
-            <span>
-              Intervalo
-            </span>
+                }
 
-          </button>
+                disabled={desabilitado}
 
+                onClick={() =>
+                  baterPonto(tipo)
+                }
 
-          {/* ===============================================
-              RETORNO
-          =============================================== */}
+              >
 
-          <button
-            type="button"
+                <Icone className="icon" />
 
-            className={
-              `btn retorno ${
-                !permissoes.intervalo_fim
-                  ? "disabled"
-                  : ""
-              }`
-            }
+                <span>
+                  {texto}
+                </span>
 
-            disabled={
-              permissoes.intervalo_fim !== true ||
-              loadingStatus ||
-              registrando
-            }
+              </button>
 
-            onClick={() =>
-              baterPonto(
-                "intervalo_fim"
-              )
-            }
-          >
-
-            <FaUndoAlt
-              className="icon"
-            />
-
-            <span>
-              Retorno
-            </span>
-
-          </button>
-
-
-          {/* ===============================================
-              SAÍDA
-          =============================================== */}
-
-          <button
-            type="button"
-
-            className={
-              `btn saida ${
-                !permissoes.saida
-                  ? "disabled"
-                  : ""
-              }`
-            }
-
-            disabled={
-              permissoes.saida !== true ||
-              loadingStatus ||
-              registrando
-            }
-
-            onClick={() =>
-              baterPonto(
-                "saida"
-              )
-            }
-          >
-
-            <FaSignOutAlt
-              className="icon"
-            />
-
-            <span>
-              Saída
-            </span>
-
-          </button>
+            );
+          })}
 
         </div>
 
 
-        {/* =================================================
+        {/* ================================================
             CANCELAR
-        ================================================= */}
+        ================================================ */}
 
         <button
+
           type="button"
 
           className="btn-voltar-batida"
 
-          disabled={
-            registrando
-          }
+          disabled={registrando}
 
-          onClick={
-            voltar
-          }
+          onClick={voltar}
+
         >
+
           Cancelar
+
         </button>
 
       </main>
 
 
-      {/* ===================================================
+      {/* ==================================================
           MODAL
-      =================================================== */}
+      ================================================== */}
 
-      {
-        modalOpen &&
-        (
+      {modalOpen && (
+
+        <div
+
+          className="modal-ponto"
+
+          onClick={
+
+            modalErro
+
+              ? fecharModal
+
+              : undefined
+
+          }
+
+        >
+
           <div
-            className="modal-ponto"
+
+            className={
+
+              `modal-box ${
+                modalErro
+
+                  ? "modal-box-erro"
+
+                  : "modal-box-sucesso"
+              }`
+
+            }
 
             onClick={
-              modalErro
-                ? fecharModal
-                : undefined
+              event =>
+                event.stopPropagation()
             }
+
           >
 
-            <div
-              className={
-                `modal-box ${
-                  modalErro
-                    ? "modal-box-erro"
-                    : "modal-box-sucesso"
-                }`
-              }
+            {modalErro ? (
 
-              onClick={
-                (event) =>
-                  event.stopPropagation()
-              }
-            >
+              <FaExclamationCircle
 
-              {
-                modalErro
-                  ? (
-                    <FaExclamationCircle
-                      className="
-                        modal-icon
-                        modal-icon-erro
-                      "
-                    />
-                  )
-                  : (
-                    <FaCheckCircle
-                      className="
-                        modal-icon
-                        modal-icon-sucesso
-                      "
-                    />
-                  )
-              }
+                className="
+                  modal-icon
+                  modal-icon-erro
+                "
+
+              />
+
+            ) : (
+
+              <FaCheckCircle
+
+                className="
+                  modal-icon
+                  modal-icon-sucesso
+                "
+
+              />
+
+            )}
 
 
-              <h3>
-                {
-                  modalTitulo
-                }
-              </h3>
+            <h3>
+              {modalTitulo}
+            </h3>
 
 
-              <p>
-                {
-                  modalTexto
-                }
-              </p>
+            <p>
+              {modalTexto}
+            </p>
 
 
-              {
-                modalErro &&
-                (
-                  <button
-                    type="button"
+            {modalErro && (
 
-                    className="modal-fechar"
+              <button
 
-                    onClick={
-                      fecharModal
-                    }
-                  >
-                    Entendi
-                  </button>
-                )
-              }
+                type="button"
 
-            </div>
+                className="modal-fechar"
+
+                onClick={fecharModal}
+
+              >
+
+                Entendi
+
+              </button>
+
+            )}
 
           </div>
-        )
-      }
+
+        </div>
+
+      )}
 
     </div>
+
   );
 }

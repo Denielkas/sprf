@@ -700,6 +700,55 @@ function RedirecionarApp() {
 }
 
 /* =========================================================
+   RESTAURAR SESSÃO DO TERMINAL ELECTRON
+========================================================= */
+
+function RotaInicial() {
+  const token = localStorage.getItem("token");
+  const usuario = getUsuario();
+
+  const isElectron = Boolean(
+    window.dekTerminal
+  );
+
+  let tokenNaoExpirado = false;
+
+  if (token) {
+    try {
+      const payload = JSON.parse(
+        atob(
+          token.split(".")[1]
+            .replace(/-/g, "+")
+            .replace(/_/g, "/")
+        )
+      );
+
+      tokenNaoExpirado =
+        Number(payload.exp) * 1000 > Date.now();
+
+    } catch {
+      tokenNaoExpirado = false;
+    }
+  }
+
+  if (
+    isElectron &&
+    tokenNaoExpirado &&
+    usuario?.role === "ponto_empresa" &&
+    usuario?.empresa_id
+  ) {
+    return (
+      <Navigate
+        to="/ponto"
+        replace
+      />
+    );
+  }
+
+  return <AcessoEmpresa />;
+}
+
+/* =========================================================
    ROUTER PRINCIPAL
 ========================================================= */
 
@@ -725,7 +774,7 @@ export default function AppRouter() {
         <Route
           path="/"
           element={
-            <AcessoEmpresa />
+            <RotaInicial />
           }
         />
 

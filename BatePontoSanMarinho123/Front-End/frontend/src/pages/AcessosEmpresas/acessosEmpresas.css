@@ -1379,3 +1379,815 @@
     height: 51px;
   }
 }
+
+/* ==========================================================
+   GERENCIAMENTO DOS ACESSOS DAS EMPRESAS
+   ATUALIZAÇÃO - RH E TERMINAL DE PONTO
+========================================================== */
+
+
+/* ==========================================================
+   GRID DOS DOIS ACESSOS
+========================================================== */
+
+.acessosPage .acessosGrid {
+  width: 100%;
+
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 24px;
+
+  align-items: stretch;
+}
+
+.acessosGrid > .acessoCard {
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+}
+
+
+/* ==========================================================
+   CARD DE SELEÇÃO DA EMPRESA
+========================================================== */
+
+.acessoEmpresaCard {
+  width: 100%;
+
+  margin-bottom: 24px;
+}
+
+.acessoEmpresaCard .acessoCampo {
+  position: relative;
+
+  z-index: 2;
+
+  width: 100%;
+}
+
+.acessoEmpresaCard .acessoResumo {
+  margin-top: 18px;
+}
+
+
+/* ==========================================================
+   TÍTULO DOS CARDS
+========================================================== */
+
+.acessoCardTitulo {
+  flex: 1;
+
+  min-width: 0;
+}
+
+.acessoCardTitulo h2 {
+  color: #f3f8ff;
+
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.acessoCardTitulo p {
+  color: #8ba2bd;
+
+  font-size: 12px;
+
+  line-height: 1.6;
+}
+
+.acessosGrid .acessoCardHeader {
+  min-height: 70px;
+}
+
+
+/* ==========================================================
+   FORMULÁRIO INDIVIDUAL
+========================================================== */
+
+.acessosPage .acessoForm {
+  display: grid;
+
+  grid-template-columns:
+    minmax(0, 1fr);
+
+  gap: 20px;
+}
+
+.acessosGrid .acessoForm {
+  flex: 1;
+
+  align-content: start;
+}
+
+.acessoCampo small {
+  display: block;
+
+  color: #8197b1;
+
+  font-size: 11px;
+  font-weight: 400;
+
+  line-height: 1.5;
+}
+
+
+/* ==========================================================
+   STATUS DO ACESSO
+========================================================== */
+
+.acessoStatusLinha {
+  position: relative;
+
+  z-index: 2;
+
+  display: flex;
+  align-items: center;
+
+  margin-bottom: 18px;
+}
+
+.acessoStatus {
+  display: inline-flex;
+
+  align-items: center;
+
+  gap: 7px;
+
+  padding: 7px 12px;
+
+  border: 1px solid transparent;
+
+  border-radius: 20px;
+
+  font-size: 11px;
+  font-weight: 700;
+
+  line-height: 1.4;
+}
+
+
+/* INDICADOR CIRCULAR */
+
+.acessoStatus::before {
+  content: "";
+
+  width: 7px;
+  height: 7px;
+
+  flex-shrink: 0;
+
+  border-radius: 50%;
+
+  background: currentColor;
+
+  box-shadow:
+    0 0 10px currentColor;
+}
+
+
+/* ACESSO ATIVO */
+
+.acessoStatus.ativo {
+  color: #4ade80;
+
+  border-color:
+    rgba(34, 197, 94, 0.25);
+
+  background:
+    rgba(34, 197, 94, 0.08);
+}
+
+
+/* ACESSO DESATIVADO */
+
+.acessoStatus.inativo {
+  color: #f87171;
+
+  border-color:
+    rgba(239, 68, 68, 0.25);
+
+  background:
+    rgba(239, 68, 68, 0.08);
+}
+
+
+/* ACESSO NÃO CADASTRADO */
+
+.acessoStatus.pendente {
+  color: #fbbf24;
+
+  border-color:
+    rgba(251, 191, 36, 0.25);
+
+  background:
+    rgba(251, 191, 36, 0.08);
+}
+
+
+/* ==========================================================
+   INFORMAÇÕES DO USUÁRIO ATUAL
+========================================================== */
+
+.acessoAtual {
+  position: relative;
+
+  z-index: 2;
+
+  display: flex;
+
+  flex-direction: column;
+
+  gap: 6px;
+
+  padding: 17px 19px;
+
+  margin-bottom: 24px;
+
+  overflow: hidden;
+
+  border:
+    1px solid
+    rgba(0, 157, 255, 0.20);
+
+  border-radius: 13px;
+
+  background:
+    linear-gradient(
+      145deg,
+      rgba(5, 28, 56, 0.85),
+      rgba(3, 15, 31, 0.95)
+    );
+}
+
+
+/* LINHA LATERAL */
+
+.acessoAtual::before {
+  content: "";
+
+  position: absolute;
+
+  top: 0;
+  bottom: 0;
+  left: 0;
+
+  width: 3px;
+
+  background:
+    linear-gradient(
+      180deg,
+      #00b7ff,
+      #0765db
+    );
+
+  box-shadow:
+    0 0 12px
+    rgba(0, 174, 255, 0.35);
+}
+
+.acessoAtual span {
+  color: #8197b1;
+
+  font-size: 11px;
+  font-weight: 600;
+
+  text-transform: uppercase;
+
+  letter-spacing: 0.5px;
+}
+
+.acessoAtual strong {
+  color: #e7f4ff;
+
+  font-size: 19px;
+  font-weight: 800;
+
+  overflow-wrap: anywhere;
+
+  letter-spacing: 0.2px;
+}
+
+.acessoAtual small {
+  color: #8197b1;
+
+  font-size: 11px;
+
+  line-height: 1.5;
+}
+
+
+/* ==========================================================
+   CAMPO DE SENHA
+========================================================== */
+
+.acessoSenhaWrapper {
+  position: relative;
+
+  width: 100%;
+
+  display: flex;
+
+  align-items: center;
+}
+
+.acessoSenhaWrapper input {
+  width: 100%;
+
+  min-width: 0;
+
+  padding-right: 58px !important;
+}
+
+
+/* ==========================================================
+   OLHINHO MOSTRAR / OCULTAR SENHA
+========================================================== */
+
+.acessosPage .btnMostrarSenha {
+  position: absolute;
+
+  top: 50%;
+  right: 8px;
+
+  transform:
+    translateY(-50%);
+
+  width: 38px;
+  height: 38px;
+
+  display: flex;
+
+  align-items: center;
+  justify-content: center;
+
+  padding: 0;
+
+  border:
+    1px solid transparent;
+
+  border-radius: 9px;
+
+  background: transparent;
+
+  color: #8197b1;
+
+  cursor: pointer;
+
+  box-shadow: none;
+
+  transition:
+    color 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.btnMostrarSenha svg {
+  width: 21px;
+  height: 21px;
+
+  flex-shrink: 0;
+
+  pointer-events: none;
+}
+
+.acessosPage .btnMostrarSenha:hover:not(:disabled) {
+  color: #36b9ff;
+
+  background:
+    rgba(0, 157, 255, 0.10);
+
+  border-color:
+    rgba(0, 157, 255, 0.20);
+}
+
+.acessosPage .btnMostrarSenha[aria-pressed="true"] {
+  color: #36b9ff;
+}
+
+.acessosPage .btnMostrarSenha:disabled {
+  opacity: 0.4;
+
+  cursor: not-allowed;
+}
+
+
+/* ==========================================================
+   REMOVER OLHINHO NATIVO DO NAVEGADOR EDGE
+========================================================== */
+
+.acessoSenhaWrapper input::-ms-reveal,
+.acessoSenhaWrapper input::-ms-clear {
+  display: none;
+}
+
+
+/* ==========================================================
+   BOTÃO SALVAR ALTERAÇÕES
+========================================================== */
+
+.acessosPage .btnCriarAcesso {
+  min-height: 54px;
+
+  margin-top: 4px;
+
+  grid-column: 1 / -1;
+}
+
+.acessosPage .btnCriarAcesso:disabled {
+  opacity: 0.45;
+
+  transform: none;
+
+  cursor: not-allowed;
+}
+
+
+/* ==========================================================
+   BOTÃO CANCELAR ALTERAÇÕES
+========================================================== */
+
+.btnCancelarAcesso {
+  width: 100%;
+
+  min-height: 46px;
+
+  grid-column: 1 / -1;
+
+  display: flex;
+
+  align-items: center;
+  justify-content: center;
+
+  padding: 10px 15px;
+
+  border:
+    1px solid
+    rgba(80, 143, 225, 0.20);
+
+  border-radius: 12px;
+
+  background:
+    rgba(6, 20, 42, 0.70);
+
+  color: #8ba2bd;
+
+  font-family: inherit;
+
+  font-size: 12px;
+  font-weight: 650;
+
+  cursor: pointer;
+
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.btnCancelarAcesso:hover:not(:disabled) {
+  color: #e7f4ff;
+
+  border-color:
+    rgba(0, 157, 255, 0.40);
+
+  background:
+    rgba(0, 157, 255, 0.08);
+}
+
+.btnCancelarAcesso:disabled {
+  opacity: 0.45;
+
+  cursor: not-allowed;
+}
+
+
+/* ==========================================================
+   FOCO DOS BOTÕES PELO TECLADO
+========================================================== */
+
+.acessosPage button:focus-visible {
+  outline: 2px solid #36b9ff;
+
+  outline-offset: 3px;
+}
+
+
+/* ==========================================================
+   ESTADO VAZIO
+========================================================== */
+
+.acessoEstadoVazio {
+  width: 100%;
+
+  min-height: 280px;
+
+  box-sizing: border-box;
+
+  display: flex;
+
+  flex-direction: column;
+
+  align-items: center;
+  justify-content: center;
+
+  gap: 12px;
+
+  padding: 35px 24px;
+
+  border:
+    1px dashed
+    rgba(67, 145, 255, 0.25);
+
+  border-radius: 20px;
+
+  background:
+    linear-gradient(
+      145deg,
+      rgba(6, 17, 34, 0.85),
+      rgba(2, 10, 22, 0.95)
+    );
+
+  text-align: center;
+}
+
+.acessoEstadoIcone {
+  width: 72px;
+  height: 72px;
+
+  display: flex;
+
+  align-items: center;
+  justify-content: center;
+
+  border:
+    1px solid
+    rgba(0, 157, 255, 0.20);
+
+  border-radius: 20px;
+
+  background:
+    rgba(0, 157, 255, 0.07);
+
+  color: #36b9ff;
+
+  font-size: 30px;
+
+  box-shadow:
+    0 0 30px
+    rgba(0, 157, 255, 0.08);
+}
+
+.acessoEstadoVazio h2 {
+  margin: 5px 0 0;
+
+  color: #e7f4ff;
+
+  font-size: 19px;
+  font-weight: 750;
+}
+
+.acessoEstadoVazio p {
+  max-width: 380px;
+
+  margin: 0;
+
+  color: #8197b1;
+
+  font-size: 13px;
+
+  line-height: 1.6;
+}
+
+
+/* ==========================================================
+   CARREGAMENTO DOS ACESSOS
+========================================================== */
+
+.acessoSpinner {
+  width: 42px;
+  height: 42px;
+
+  box-sizing: border-box;
+
+  margin-bottom: 8px;
+
+  border:
+    3px solid
+    rgba(0, 157, 255, 0.12);
+
+  border-top-color: #00b7ff;
+
+  border-right-color: #007ee9;
+
+  border-radius: 50%;
+
+  animation:
+    acessoSpin 0.8s linear infinite;
+
+  box-shadow:
+    0 0 20px
+    rgba(0, 157, 255, 0.12);
+}
+
+@keyframes acessoSpin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+
+/* ==========================================================
+   AVISO DE SEGURANÇA
+========================================================== */
+
+.acessoAvisoSeguranca {
+  display: flex;
+
+  align-items: flex-start;
+
+  gap: 15px;
+
+  margin-top: 24px;
+
+  padding: 19px 22px;
+
+  border:
+    1px solid
+    rgba(0, 157, 255, 0.15);
+
+  border-radius: 14px;
+
+  background:
+    linear-gradient(
+      145deg,
+      rgba(5, 28, 56, 0.50),
+      rgba(3, 15, 31, 0.75)
+    );
+}
+
+.acessoAvisoSeguranca > span {
+  width: 42px;
+  height: 42px;
+
+  flex: 0 0 42px;
+
+  display: flex;
+
+  align-items: center;
+  justify-content: center;
+
+  border:
+    1px solid
+    rgba(0, 157, 255, 0.15);
+
+  border-radius: 11px;
+
+  background:
+    rgba(0, 157, 255, 0.07);
+
+  font-size: 19px;
+}
+
+.acessoAvisoSeguranca strong {
+  display: block;
+
+  margin-bottom: 5px;
+
+  color: #b4cce5;
+
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.acessoAvisoSeguranca p {
+  margin: 0;
+
+  color: #8197b1;
+
+  font-size: 12px;
+
+  line-height: 1.6;
+}
+
+
+/* ==========================================================
+   RESPONSIVIDADE - NOTEBOOK
+========================================================== */
+
+@media (max-width: 1150px) {
+
+  .acessosPage .acessosGrid {
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+
+    gap: 20px;
+  }
+
+}
+
+
+/* ==========================================================
+   RESPONSIVIDADE - TABLET
+========================================================== */
+
+@media (max-width: 900px) {
+
+  .acessosPage .acessosGrid {
+    grid-template-columns:
+      minmax(0, 1fr);
+  }
+
+  .acessosGrid .acessoCardHeader {
+    min-height: 0;
+  }
+
+}
+
+
+/* ==========================================================
+   RESPONSIVIDADE - MOBILE
+========================================================== */
+
+@media (max-width: 650px) {
+
+  .acessosPage .acessosGrid {
+    gap: 16px;
+  }
+
+  .acessoEmpresaCard {
+    margin-bottom: 16px;
+  }
+
+  .acessosPage .acessoForm {
+    gap: 17px;
+  }
+
+  .acessoCardTitulo h2 {
+    font-size: 18px;
+  }
+
+  .acessoCardTitulo p {
+    font-size: 11px;
+  }
+
+  .acessoAtual {
+    padding: 15px 17px;
+
+    margin-bottom: 20px;
+  }
+
+  .acessoAtual strong {
+    font-size: 17px;
+  }
+
+  .acessosPage .btnMostrarSenha {
+    right: 6px;
+
+    width: 36px;
+    height: 36px;
+  }
+
+  .acessoAvisoSeguranca {
+    gap: 11px;
+
+    margin-top: 16px;
+
+    padding: 15px;
+  }
+
+  .acessoEstadoVazio {
+    min-height: 230px;
+
+    padding: 25px 18px;
+  }
+
+  .acessoEstadoVazio h2 {
+    font-size: 17px;
+  }
+
+}
+
+
+/* ==========================================================
+   ACESSIBILIDADE - REDUZIR ANIMAÇÕES
+========================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+  .acessoSpinner {
+    animation: none;
+  }
+
+  .acessosPage button {
+    transition: none;
+  }
+
+}

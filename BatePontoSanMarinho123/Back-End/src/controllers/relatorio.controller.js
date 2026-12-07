@@ -694,11 +694,11 @@ async function gerarRelatorioFuncionario(
     `${anoNum}-${mesStr}-01 00:00:00`;
 
   const fimBuscaDate =
-    new Date(
-      anoNum,
-      mesNum,
-      2
-    );
+  new Date(
+    anoNum,
+    mesNum,
+    1
+  );
 
   const fimBusca =
     `${fimBuscaDate.getFullYear()}-${String(
@@ -706,6 +706,17 @@ async function gerarRelatorioFuncionario(
     ).padStart(2, "0")}-${String(
       fimBuscaDate.getDate()
     ).padStart(2, "0")} 00:00:00`;
+
+    /* =========================================================
+     CONSULTAR PONTOS PELA JORNADA REAL
+
+     - Considera a entrada original.
+     - Suporta jornadas noturnas.
+     - Respeita o limite de 36 horas.
+     - Não depende do horário cadastrado.
+     - Preserva referências manuais do RH.
+     - Mantém a separação por empresa.
+  ========================================================= */
 
   const pontosQuery = `
     SELECT
@@ -715,6 +726,32 @@ async function gerarRelatorioFuncionario(
       p.tipo,
       p.marcado_em,
       p.data_referencia,
+
+      TO_CHAR(
+        COALESCE(
+
+          p.data_referencia,
+
+          CASE
+
+            WHEN p.tipo = 'auto'
+              THEN NULL::date
+
+            WHEN anterior.tipo = 'entrada'
+              THEN COALESCE(
+                anterior.data_referencia,
+                anterior.marcado_em::date
+              )
+
+            ELSE p.marcado_em::date
+
+          END
+
+        ),
+
+        'YYYY-MM-DD'
+
+      ) AS chave_jornada,
 
       f.nome,
       f.cpf,
@@ -732,33 +769,107 @@ async function gerarRelatorioFuncionario(
     FROM pontos p
 
     INNER JOIN funcionarios f
+
       ON f.id = p.funcionario_id
-     AND f.empresa_id = p.empresa_id
+
+      AND f.empresa_id = p.empresa_id
+
+
+    /* =====================================================
+       LOCALIZAR O INÍCIO OU ENCERRAMENTO
+       DA JORNADA ANTERIOR À BATIDA
+    ===================================================== */
+
+    LEFT JOIN LATERAL (
+
+      SELECT
+        a.tipo,
+        a.marcado_em,
+        a.data_referencia
+
+      FROM pontos a
+
+      WHERE a.empresa_id = p.empresa_id
+
+        AND a.funcionario_id =
+          p.funcionario_id
+
+        AND a.tipo IN (
+          'entrada',
+          'saida'
+        )
+
+        AND a.marcado_em >= (
+          p.marcado_em -
+          INTERVAL '36 hours'
+        )
+
+        AND (
+          a.marcado_em,
+          a.id
+        ) < (
+          p.marcado_em,
+          p.id
+        )
+
+      ORDER BY
+        a.marcado_em DESC,
+        a.id DESC
+
+      LIMIT 1
+
+    ) anterior
+
+      ON p.data_referencia IS NULL
+
+      AND p.tipo IN (
+        'intervalo_inicio',
+        'intervalo_fim',
+        'saida'
+      )
+
+
+    /* =====================================================
+       FILTRAR FUNCIONÁRIO E EMPRESA
+    ===================================================== */
 
     WHERE p.funcionario_id = $1
+
       AND p.empresa_id = $2
 
       AND (
+
         (
           p.data_referencia IS NULL
-          AND p.marcado_em >= $3::timestamp
-          AND p.marcado_em < $4::timestamp
+
+          AND p.marcado_em >= (
+            $3::timestamp -
+            INTERVAL '36 hours'
+          )
+
+          AND p.marcado_em < (
+            $4::timestamp +
+            INTERVAL '36 hours'
+          )
         )
 
         OR
 
         (
           p.data_referencia IS NOT NULL
-          AND EXTRACT(MONTH FROM p.data_referencia) = $5
-          AND EXTRACT(YEAR FROM p.data_referencia) = $6
+
+          AND EXTRACT(
+            MONTH FROM p.data_referencia
+          ) = $5
+
+          AND EXTRACT(
+            YEAR FROM p.data_referencia
+          ) = $6
         )
+
       )
 
     ORDER BY
-      COALESCE(
-        p.data_referencia,
-        p.marcado_em::date
-      ) ASC,
       p.marcado_em ASC,
       p.id ASC
   `;
@@ -1023,72 +1134,87 @@ async function gerarRelatorioFuncionario(
     return saidaMin <= entradaMin;
   }
 
+    /* =========================================================
+     DEFINIR DATA DA JORNADA NO RELATÓRIO
+
+     A data é definida pela entrada real,
+     independentemente da virada da meia-noite.
+  ========================================================= */
+
   function formatarChaveDiaRelatorio(row) {
-    if (row.data_referencia) {
-      const dataRef =
-        new Date(
-          row.data_referencia
-        );
 
-      dataRef.setHours(
-        0,
-        0,
-        0,
-        0
-      );
+    /* =====================================================
+       UTILIZAR A JORNADA IDENTIFICADA PELO SQL
+    ===================================================== */
 
-      return `${dataRef.getFullYear()}-${String(
-        dataRef.getMonth() + 1
-      ).padStart(2, "0")}-${String(
-        dataRef.getDate()
-      ).padStart(2, "0")}`;
+    if (row.chave_jornada) {
+
+      return row.chave_jornada;
     }
 
-    const data =
-      zerarHora(
-        row.marcado_em
-      );
 
-    const tipo =
-      String(row.tipo || "")
-        .trim()
-        .toLowerCase();
+    /* =====================================================
+       COMPATIBILIDADE COM REGISTROS ANTIGOS
+    ===================================================== */
+
+    const data = zerarHora(
+      row.marcado_em
+    );
+
+    const tipo = String(
+      row.tipo || ""
+    )
+      .trim()
+      .toLowerCase();
+
+
+    /* =====================================================
+       MANTER REGRA ANTIGA SOMENTE PARA
+       REGISTROS LEGADOS DO TIPO AUTO
+    ===================================================== */
 
     if (
-      funcionarioTrabalhaMadrugada() &&
-      tipo !== "entrada"
+
+      tipo === "auto" &&
+
+      funcionarioTrabalhaMadrugada()
+
     ) {
+
       const dataHora =
         new Date(
           row.marcado_em
         );
 
       const minutosBatida =
-        dataHora.getHours() *
-        60 +
+
+        dataHora.getHours() * 60 +
+
         dataHora.getMinutes();
+
 
       const saidaMin =
         horaParaMinutos(
           funcionario.saida
         );
 
+
       if (
+
         saidaMin != null &&
-        minutosBatida <=
-        saidaMin + 180
+
+        minutosBatida <= saidaMin + 180
+
       ) {
+
         data.setDate(
           data.getDate() - 1
         );
       }
     }
 
-    return `${data.getFullYear()}-${String(
-      data.getMonth() + 1
-    ).padStart(2, "0")}-${String(
-      data.getDate()
-    ).padStart(2, "0")}`;
+
+    return formatarChaveDia(data);
   }
 
   function formatarHora(data) {

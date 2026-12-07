@@ -6,6 +6,8 @@ const {
   login,
   criarPrimeiroSuperAdmin,
   criarAdminEmpresa,
+  buscarAcessosEmpresa,
+  atualizarAcessoEmpresa,
 } = require("../controllers/auth.controller");
 
 const {
@@ -49,24 +51,9 @@ router.post(
 
    SOMENTE SUPER ADMIN.
 
-   ACESSO RH:
-
-   {
-     "username": "sanmarinho.rh",
-     "password": "123456",
-     "empresa_id": 1,
-     "role": "rh_empresa"
-   }
-
-   ACESSO PONTO:
-
-   {
-     "username": "sanmarinho",
-     "password": "123456",
-     "empresa_id": 1,
-     "role": "ponto_empresa"
-   }
-
+   Permite criar:
+   - rh_empresa
+   - ponto_empresa
 ========================================================= */
 
 router.post(
@@ -75,5 +62,59 @@ router.post(
   somenteSuperAdmin,
   criarAdminEmpresa
 );
+
+/* =========================================================
+   BUSCAR ACESSOS DA EMPRESA
+
+   GET /api/auth/admin-empresa/:empresa_id
+
+   SOMENTE SUPER ADMIN.
+
+   Retorna:
+   - Usuário do RH
+   - Usuário do terminal de ponto
+   - Duração das sessões
+   - Situação dos acessos
+
+   Não retorna senhas ou hashes.
+========================================================= */
+
+router.get(
+  "/admin-empresa/:empresa_id",
+  auth,
+  somenteSuperAdmin,
+  buscarAcessosEmpresa
+);
+
+/* =========================================================
+   ATUALIZAR ACESSO DA EMPRESA
+
+   PUT /api/auth/admin-empresa/:empresa_id/:role
+
+   SOMENTE SUPER ADMIN.
+
+   Permite alterar:
+   - Nome de usuário
+   - Senha
+   - Duração da sessão
+
+   Roles permitidas:
+   - rh_empresa
+   - ponto_empresa
+
+   Caso a senha esteja vazia,
+   mantém a senha atual.
+========================================================= */
+
+router.put(
+  "/admin-empresa/:empresa_id/:role",
+  auth,
+  somenteSuperAdmin,
+  atualizarAcessoEmpresa
+);
+
+/* =========================================================
+   EXPORTAR ROTAS
+========================================================= */
 
 module.exports = router;

@@ -9,17 +9,16 @@ import {
 } from "react-router-dom";
 
 import relogio from "../../assets/logo/relogio.png";
-
-/*
-  Imagens padrão.
-
-  Só serão usadas caso a empresa realmente
-  não tenha logo ou fundo cadastrados.
-*/
-import logoPadrao from "../../assets/logo/Hotel-Sam-Marinho.png";
 import fundoPadrao from "../../assets/logo/hotel.jpg";
 
 import "./home.css";
+
+
+/* =========================================================
+   CACHE DA IDENTIDADE VISUAL
+========================================================= */
+
+const CACHE_IDENTIDADE = "dek-identidade-visual-v1";
 
 
 /* =========================================================
@@ -27,20 +26,12 @@ import "./home.css";
 ========================================================= */
 
 function normalizarUrlImagem(url) {
-  if (!url) {
-    return null;
-  }
+  if (!url) return null;
 
-  const valor =
-    String(url).trim();
+  const valor = String(url).trim();
 
-  if (!valor) {
-    return null;
-  }
+  if (!valor) return null;
 
-  /*
-    URLs completas, data e blob
-  */
   if (
     valor.startsWith("http://") ||
     valor.startsWith("https://") ||
@@ -50,10 +41,6 @@ function normalizarUrlImagem(url) {
     return valor;
   }
 
-  /*
-    Exemplo:
-    /api/empresas/1/logo
-  */
   if (valor.startsWith("/")) {
     return valor;
   }
@@ -63,249 +50,514 @@ function normalizarUrlImagem(url) {
 
 
 /* =========================================================
+   LER LOCALSTORAGE
+========================================================= */
+
+function lerLocalStorage(chave) {
+  try {
+    const salvo = localStorage.getItem(chave);
+
+    return salvo ? JSON.parse(salvo) : null;
+
+  } catch (error) {
+    console.warn(
+      `Erro ao carregar ${chave}:`,
+      error
+    );
+
+    return null;
+  }
+}
+
+
+/* =========================================================
+   GERAR CHAVE DO CACHE POR EMPRESA
+========================================================= */
+
+function chaveImagem(empresaId, tipo) {
+  return new URL(
+    `/__dek_cache_identidade__/${encodeURIComponent(
+      empresaId
+    )}/${tipo}`,
+    window.location.origin
+  ).href;
+}
+
+
+/* =========================================================
+   CONVERTER IMAGEM PARA DATA URL
+========================================================= */
+
+function blobParaDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => resolve(reader.result);
+
+    reader.onerror = () => reject(
+      reader.error
+    );
+
+    reader.readAsDataURL(blob);
+  });
+}
+
+
+/* =========================================================
+   CARREGAR IMAGEM SALVA OFFLINE
+========================================================= */
+
+async function carregarImagemOffline(
+  empresaId,
+  tipo
+) {
+  if (!empresaId) return null;
+
+  try {
+    const cache = await caches.open(
+      CACHE_IDENTIDADE
+    );
+
+    const resposta = await cache.match(
+      chaveImagem(empresaId, tipo)
+    );
+
+    if (!resposta) return null;
+
+    const blob = await resposta.blob();
+
+    return await blobParaDataUrl(blob);
+
+  } catch (error) {
+    console.warn(
+      `Erro ao carregar ${tipo} offline:`,
+      error
+    );
+
+    return null;
+  }
+}
+
+
+/* =========================================================
+   BAIXAR E SALVAR IMAGEM LOCALMENTE
+========================================================= */
+
+async function salvarImagemOffline(
+  empresaId,
+  tipo,
+  url,
+  signal
+) {
+  if (!url) return null;
+
+  const resposta = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+
+  if (!resposta.ok) {
+    throw new Error(
+      `Erro HTTP ${resposta.status}`
+    );
+  }
+
+  const blob = await resposta.blob();
+
+  if (
+    !blob.size ||
+    !blob.type.startsWith("image/")
+  ) {
+    throw new Error(
+      "O arquivo recebido não é uma imagem válida."
+    );
+  }
+
+  /*
+    Salva a imagem no cache exclusivo
+    da empresa.
+  */
+
+  if (empresaId && !signal.aborted) {
+    try {
+      const cache = await caches.open(
+        CACHE_IDENTIDADE
+      );
+
+      await cache.put(
+        chaveImagem(empresaId, tipo),
+
+        new Response(blob, {
+          headers: {
+            "Content-Type": blob.type,
+          },
+        })
+      );
+
+      console.log(
+        `${tipo} salva offline para empresa ${empresaId}.`
+      );
+
+    } catch (error) {
+      console.warn(
+        `Não foi possível salvar ${tipo} no cache:`,
+        error
+      );
+    }
+  }
+
+  return await blobParaDataUrl(blob);
+}
+
+
+/* =========================================================
+   FORMATAÇÃO DO RELÓGIO
+========================================================= */
+
+function horarioAtual() {
+  return new Date().toLocaleTimeString(
+    "pt-BR",
+    {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }
+  );
+}
+
+
+/* =========================================================
    HOME
 ========================================================= */
 
 export default function Home() {
-  const navigate =
-    useNavigate();
+
+  const navigate = useNavigate();
 
 
   /* =======================================================
      USUÁRIO
   ======================================================= */
 
-  const usuario =
-    useMemo(() => {
-      try {
-        const salvo =
-          localStorage.getItem(
-            "usuario"
-          );
-
-        if (!salvo) {
-          return null;
-        }
-
-        return JSON.parse(
-          salvo
-        );
-      } catch (error) {
-        console.error(
-          "Erro ao carregar usuário:",
-          error
-        );
-
-        return null;
-      }
-    }, []);
+  const usuario = useMemo(() => {
+    return lerLocalStorage("usuario");
+  }, []);
 
 
   /* =======================================================
      EMPRESA SALVA NO LOGIN
   ======================================================= */
 
-  const empresaSalva =
-    useMemo(() => {
-      try {
-        /*
-          Primeiro tenta o novo nome.
-        */
+  const empresaSalva = useMemo(() => {
 
-        let salvo =
-          localStorage.getItem(
-            "identidade_empresa"
-          );
+    const empresa =
+      lerLocalStorage("identidade_empresa") ||
+      lerLocalStorage("empresa");
 
-        /*
-          Caso seu Login tenha salvo como "empresa",
-          também aceitamos.
-        */
+    if (!empresa) return null;
 
-        if (!salvo) {
-          salvo =
-            localStorage.getItem(
-              "empresa"
-            );
-        }
+    const idEmpresaSalva =
+      empresa.id ||
+      empresa.empresa_id;
 
-        if (!salvo) {
-          return null;
-        }
+    /*
+      Evita utilizar a identidade visual
+      de outra empresa.
+    */
 
-        return JSON.parse(
-          salvo
-        );
-      } catch (error) {
-        console.error(
-          "Erro ao carregar empresa:",
-          error
-        );
+    if (
+      usuario?.empresa_id &&
+      idEmpresaSalva &&
+      String(usuario.empresa_id) !==
+        String(idEmpresaSalva)
+    ) {
+      return null;
+    }
 
-        return null;
-      }
-    }, []);
+    return empresa;
+
+  }, [usuario]);
 
 
   /* =======================================================
-     DESCOBRIR EMPRESA ID
-
-     Esse ID é importantíssimo.
-
-     Com ele podemos montar diretamente:
-
-     /api/empresas/1/logo
-     /api/empresas/1/fundo
+     EMPRESA ID
   ======================================================= */
 
   const empresaId =
+    usuario?.empresa_id ||
     empresaSalva?.id ||
     empresaSalva?.empresa_id ||
-    usuario?.empresa_id ||
     null;
 
 
   /* =======================================================
-     IDENTIDADE VISUAL
+     IDENTIDADE VISUAL DA EMPRESA
   ======================================================= */
 
-  const identidade =
-    useMemo(() => {
-      const nome =
-        empresaSalva?.nome ||
-        empresaSalva?.nome_fantasia ||
-        usuario?.empresa_nome ||
-        "Empresa";
+  const identidade = useMemo(() => {
+
+    const nome =
+      empresaSalva?.nome ||
+      empresaSalva?.nome_fantasia ||
+      usuario?.empresa_nome ||
+      "Empresa";
 
 
-      /* ===================================================
-         LOGO
+    /* =====================================================
+       LOGO
+    ===================================================== */
 
-         Prioridade:
+    let logoEmpresa = normalizarUrlImagem(
+      empresaSalva?.logo_url
+    );
 
-         1. logo_url recebida do backend
-         2. se tiver empresaId, monta rota automaticamente
-         3. fallback
-      =================================================== */
-
-      let logoEmpresa =
-        normalizarUrlImagem(
-          empresaSalva?.logo_url
-        );
-
-      if (
-        !logoEmpresa &&
-        empresaId
-      ) {
-        logoEmpresa =
-          `/api/empresas/${empresaId}/logo`;
-      }
+    if (!logoEmpresa && empresaId) {
+      logoEmpresa =
+        `/api/empresas/${empresaId}/logo`;
+    }
 
 
-      /* ===================================================
-         FUNDO
+    /* =====================================================
+       FUNDO
+    ===================================================== */
 
-         Prioridade:
+    let fundoEmpresa = normalizarUrlImagem(
+      empresaSalva?.fundo_url ||
+      empresaSalva?.dashboard_background_url
+    );
 
-         1. fundo_url
-         2. dashboard_background_url
-         3. monta rota pelo empresaId
-         4. fallback
-      =================================================== */
-
-      let fundoEmpresa =
-        normalizarUrlImagem(
-          empresaSalva?.fundo_url ||
-          empresaSalva?.dashboard_background_url
-        );
-
-      if (
-        !fundoEmpresa &&
-        empresaId
-      ) {
-        fundoEmpresa =
-          `/api/empresas/${empresaId}/fundo`;
-      }
+    if (!fundoEmpresa && empresaId) {
+      fundoEmpresa =
+        `/api/empresas/${empresaId}/fundo`;
+    }
 
 
-      return {
-        id:
-          empresaId,
+    return {
+      id: empresaId,
 
-        nome,
+      nome,
 
-        logo:
-          logoEmpresa ||
-          logoPadrao,
+      logo: logoEmpresa,
 
-        fundo:
-          fundoEmpresa ||
-          fundoPadrao,
+      fundo: fundoEmpresa,
 
-        corPrimaria:
-          empresaSalva?.cor_primaria ||
-          "#0d6efd",
+      corPrimaria:
+        empresaSalva?.cor_primaria ||
+        "#0d6efd",
 
-        corSecundaria:
-          empresaSalva?.cor_secundaria ||
-          "#084298",
-      };
-    }, [
-      empresaSalva,
-      empresaId,
-      usuario,
-    ]);
+      corSecundaria:
+        empresaSalva?.cor_secundaria ||
+        "#084298",
+    };
+
+  }, [
+    empresaSalva,
+    empresaId,
+    usuario,
+  ]);
 
 
   /* =======================================================
-     DEBUG
+     ESTADO DAS IMAGENS
+  ======================================================= */
 
-     Veja no console F12 do navegador.
+  const [logoAtual, setLogoAtual] =
+    useState(null);
+
+  const [fundoAtual, setFundoAtual] =
+    useState(null);
+
+
+  /* =======================================================
+     CARREGAR IDENTIDADE ONLINE E OFFLINE
   ======================================================= */
 
   useEffect(() => {
-    console.log(
-      "=========================================="
+
+    let ativo = true;
+
+    let controller = null;
+
+
+    async function carregarImagem(
+      tipo,
+      url,
+      atualizarEstado,
+      signal
+    ) {
+
+      /* ===================================================
+         1. CARREGA PRIMEIRO A IMAGEM OFFLINE
+      =================================================== */
+
+      const imagemOffline =
+        await carregarImagemOffline(
+          empresaId,
+          tipo
+        );
+
+      if (!ativo || signal.aborted) {
+        return;
+      }
+
+      if (imagemOffline) {
+
+        atualizarEstado(imagemOffline);
+
+        console.log(
+          `${tipo} carregada do cache local.`
+        );
+      }
+
+
+      /* ===================================================
+         2. SE ESTIVER OFFLINE, MANTÉM O CACHE
+      =================================================== */
+
+      if (!navigator.onLine || !url) {
+        return;
+      }
+
+
+      /* ===================================================
+         3. SE ESTIVER ONLINE, ATUALIZA A IMAGEM
+      =================================================== */
+
+      try {
+
+        const imagemAtualizada =
+          await salvarImagemOffline(
+            empresaId,
+            tipo,
+            url,
+            signal
+          );
+
+        if (
+          ativo &&
+          !signal.aborted &&
+          imagemAtualizada
+        ) {
+          atualizarEstado(imagemAtualizada);
+        }
+
+      } catch (error) {
+
+        if (!ativo || signal.aborted) {
+          return;
+        }
+
+        console.warn(
+          `Não foi possível atualizar ${tipo}.`,
+          error
+        );
+
+        /*
+          Se já existe cache, mantém a
+          imagem salva localmente.
+
+          Se não existe, tenta carregar
+          diretamente pela URL online.
+        */
+
+        if (
+          !imagemOffline &&
+          navigator.onLine
+        ) {
+
+          atualizarEstado(
+            atual => atual || url
+          );
+        }
+      }
+    }
+
+
+    /* =====================================================
+       ATUALIZAR LOGO E FUNDO
+    ===================================================== */
+
+    function carregarIdentidade() {
+
+      if (controller) {
+        controller.abort();
+      }
+
+      controller = new AbortController();
+
+      const signal = controller.signal;
+
+      Promise.all([
+
+        carregarImagem(
+          "logo",
+          identidade.logo,
+          setLogoAtual,
+          signal
+        ),
+
+        carregarImagem(
+          "fundo",
+          identidade.fundo,
+          setFundoAtual,
+          signal
+        ),
+
+      ]).catch(error => {
+
+        if (ativo && !signal.aborted) {
+
+          console.warn(
+            "Erro ao atualizar identidade visual:",
+            error
+          );
+        }
+
+      });
+    }
+
+
+    /* =====================================================
+       CARREGAR AO ABRIR A TELA
+    ===================================================== */
+
+    carregarIdentidade();
+
+
+    /* =====================================================
+       ATUALIZAR QUANDO A INTERNET VOLTAR
+    ===================================================== */
+
+    window.addEventListener(
+      "online",
+      carregarIdentidade
     );
 
-    console.log(
-      "🏢 USUÁRIO:",
-      usuario
-    );
 
-    console.log(
-      "🏢 EMPRESA SALVA:",
-      empresaSalva
-    );
+    /* =====================================================
+       LIMPAR EVENTOS
+    ===================================================== */
 
-    console.log(
-      "🆔 EMPRESA ID:",
-      empresaId
-    );
+    return () => {
 
-    console.log(
-      "🖼 LOGO FINAL:",
-      identidade.logo
-    );
+      ativo = false;
 
-    console.log(
-      "🌄 FUNDO FINAL:",
-      identidade.fundo
-    );
+      if (controller) {
+        controller.abort();
+      }
 
-    console.log(
-      "🎨 IDENTIDADE FINAL:",
-      identidade
-    );
+      window.removeEventListener(
+        "online",
+        carregarIdentidade
+      );
+    };
 
-    console.log(
-      "=========================================="
-    );
   }, [
-    usuario,
-    empresaSalva,
     empresaId,
-    identidade,
+    identidade.logo,
+    identidade.fundo,
   ]);
 
 
@@ -313,25 +565,9 @@ export default function Home() {
      RELÓGIO
   ======================================================= */
 
-  const [time, setTime] =
-    useState(
-      new Date().toLocaleTimeString(
-        "pt-BR",
-        {
-          hour:
-            "2-digit",
-
-          minute:
-            "2-digit",
-
-          second:
-            "2-digit",
-
-          hour12:
-            false,
-        }
-      )
-    );
+  const [time, setTime] = useState(
+    horarioAtual
+  );
 
 
   /* =======================================================
@@ -339,31 +575,15 @@ export default function Home() {
   ======================================================= */
 
   useEffect(() => {
-    const id =
-      setInterval(() => {
-        setTime(
-          new Date().toLocaleTimeString(
-            "pt-BR",
-            {
-              hour:
-                "2-digit",
 
-              minute:
-                "2-digit",
+    const id = setInterval(() => {
 
-              second:
-                "2-digit",
+      setTime(horarioAtual());
 
-              hour12:
-                false,
-            }
-          )
-        );
-      }, 1000);
+    }, 1000);
 
-    return () => {
-      clearInterval(id);
-    };
+    return () => clearInterval(id);
+
   }, []);
 
 
@@ -372,6 +592,7 @@ export default function Home() {
   ======================================================= */
 
   const estiloHome = {
+
     "--home-cor-primaria":
       identidade.corPrimaria,
 
@@ -379,72 +600,80 @@ export default function Home() {
       identidade.corSecundaria,
 
     backgroundImage:
-      `url("${identidade.fundo}")`,
+      `url("${fundoAtual || fundoPadrao}")`,
+
   };
 
 
   /* =======================================================
      ERRO NA LOGO
 
-     Se a empresa realmente não tiver arquivo,
-     usamos a logo padrão.
+     NÃO VOLTA MAIS PARA A LOGO DO HOTEL.
   ======================================================= */
 
-  function erroLogo(event) {
-    console.error(
-      "❌ Não foi possível carregar a logo:",
-      identidade.logo
+  async function erroLogo(event) {
+
+    const logoComErro =
+      event.currentTarget.getAttribute("src");
+
+    console.warn(
+      "Não foi possível carregar a logo."
     );
 
-    /*
-      Evita loop infinito de onError.
-    */
+    const logoOffline =
+      await carregarImagemOffline(
+        empresaId,
+        "logo"
+      );
 
-    event.currentTarget.onerror =
-      null;
+    setLogoAtual(atual => {
 
-    event.currentTarget.src =
-      logoPadrao;
+      /*
+        Evita substituir uma imagem que
+        já tenha sido atualizada.
+      */
+
+      if (atual !== logoComErro) {
+        return atual;
+      }
+
+      if (
+        logoOffline &&
+        logoOffline !== logoComErro
+      ) {
+        return logoOffline;
+      }
+
+      /*
+        Caso não exista uma imagem válida,
+        mostra o nome da própria empresa.
+      */
+
+      return null;
+
+    });
   }
 
 
   /* =======================================================
      VOLTAR PARA O LOGIN
-
-     Encerra a sessão atual do terminal.
-
-     IMPORTANTE:
-     Não removemos:
-       lembrar_login
-       ultimo_usuario
-
-     Assim, caso o usuário tenha marcado
-     "Lembrar meu usuário neste dispositivo",
-     o login continua preenchido.
   ======================================================= */
 
   function voltarLogin() {
-    /*
-      Remove autenticação.
-    */
 
-    localStorage.removeItem(
-      "token"
-    );
+    localStorage.removeItem("token");
 
-    localStorage.removeItem(
-      "usuario"
-    );
+    localStorage.removeItem("usuario");
 
-    localStorage.removeItem(
-      "role"
-    );
+    localStorage.removeItem("role");
 
 
-    /*
-      Remove identidade da empresa
-      da sessão atual.
-    */
+    /* =====================================================
+       REMOVER IDENTIDADE DA SESSÃO
+
+       Não removemos o cache das imagens,
+       pois ele é separado por empresa.
+    ===================================================== */
 
     localStorage.removeItem(
       "identidade_empresa"
@@ -455,10 +684,9 @@ export default function Home() {
     );
 
 
-    /*
-      Remove possíveis variáveis
-      de tema aplicadas anteriormente.
-    */
+    /* =====================================================
+       LIMPAR TEMA
+    ===================================================== */
 
     const root =
       document.documentElement;
@@ -484,20 +712,13 @@ export default function Home() {
     );
 
 
-    /*
-      Retorna ao login.
+    /* =====================================================
+       VOLTAR PARA O LOGIN
+    ===================================================== */
 
-      replace impede que o botão "voltar"
-      do navegador retorne facilmente
-      para a tela /ponto.
-    */
-
-    navigate(
-      "/",
-      {
-        replace: true,
-      }
-    );
+    navigate("/", {
+      replace: true,
+    });
   }
 
 
@@ -506,13 +727,14 @@ export default function Home() {
   ======================================================= */
 
   return (
+
     <div
       className="homeScreen"
       style={estiloHome}
     >
 
       {/* ===================================================
-          BOTÃO SAIR / VOLTAR AO LOGIN
+          BOTÃO SAIR
       =================================================== */}
 
       <button
@@ -543,29 +765,35 @@ export default function Home() {
           LOGO DA EMPRESA
       =================================================== */}
 
-      <header
-        className="homeHeader"
-      >
+      <header className="homeHeader">
 
-        <div
-          className="brand"
-        >
+        <div className="brand">
 
-          <img
-            key={
-              identidade.logo
-            }
-            src={
-              identidade.logo
-            }
-            className="brandLogo"
-            alt={
-              identidade.nome
-            }
-            onError={
-              erroLogo
-            }
-          />
+          {logoAtual ? (
+
+            <img
+              key={logoAtual}
+              src={logoAtual}
+              className="brandLogo"
+              alt={identidade.nome}
+              onError={erroLogo}
+            />
+
+          ) : (
+
+            <span
+              style={{
+                color: "#ffffff",
+                fontSize: "28px",
+                fontWeight: "bold",
+                textShadow:
+                  "0 2px 8px rgba(0,0,0,0.6)",
+              }}
+            >
+              {identidade.nome}
+            </span>
+
+          )}
 
         </div>
 
@@ -576,9 +804,8 @@ export default function Home() {
           CONTEÚDO
       =================================================== */}
 
-      <main
-        className="homeMain"
-      >
+      <main className="homeMain">
+
 
         {/* =================================================
             BATER PONTO
@@ -588,9 +815,7 @@ export default function Home() {
           type="button"
           className="clockButton"
           onClick={() =>
-            navigate(
-              "/reconhecimento"
-            )
+            navigate("/reconhecimento")
           }
         >
 
@@ -600,17 +825,11 @@ export default function Home() {
             alt="Relógio"
           />
 
-
-          <span
-            className="clockTime"
-          >
+          <span className="clockTime">
             {time}
           </span>
 
-
-          <span
-            className="clockLabel"
-          >
+          <span className="clockLabel">
             Bater ponto
           </span>
 
@@ -625,9 +844,7 @@ export default function Home() {
           type="button"
           className="viewPointsButton"
           onClick={() =>
-            navigate(
-              "/buscar-pontos"
-            )
+            navigate("/buscar-pontos")
           }
         >
 
@@ -637,7 +854,6 @@ export default function Home() {
           >
             📋
           </span>
-
 
           <span
             className="viewPointsLabel"
@@ -650,5 +866,6 @@ export default function Home() {
       </main>
 
     </div>
+
   );
 }

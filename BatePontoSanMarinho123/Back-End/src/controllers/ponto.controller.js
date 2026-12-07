@@ -709,32 +709,30 @@ function normalizarHora(valor) {
 /* =========================================================
    BUSCAR TURNO ABERTO
 
-   REGRA:
-   - A jornada começa em uma "entrada".
-   - Ela permanece aberta até existir uma "saida".
-   - Pode atravessar a meia-noite.
-   - A jornada pertence ao dia em que ocorreu a entrada.
-   - Limite máximo de segurança: 36 horas.
+   Regra compartilhada entre ONLINE e OFFLINE.
+
+   - Limite de 36 horas desde a entrada.
+   - Permite jornadas noturnas.
+   - Permite múltiplos intervalos.
+   - Considera o horário original da batida.
 ========================================================= */
+
 async function buscarTurnoAberto(
   funcionarioId,
-  empresaId
+  empresaId,
+  {
+    referencia = dataHoraAgoraSQL(),
+    executor = pool,
+    incluirReferencia = true,
+  } = {}
 ) {
-  const agora =
-    dataHoraAgoraSQL();
 
-  /*
-    Procuramos a última entrada dentro das
-    últimas 36 horas.
-  */
-  const { rows: entradas } =
-    await pool.query(
-      `
+  const { rows } = await executor.query(
+    `
+    WITH ultima_entrada AS (
+
       SELECT
         id,
-        empresa_id,
-        funcionario_id,
-        tipo,
         marcado_em
 
       FROM pontos
@@ -743,132 +741,136 @@ async function buscarTurnoAberto(
         AND empresa_id = $2
         AND tipo = 'entrada'
 
-        AND marcado_em >=
-            (
-              $3::timestamp -
-              INTERVAL '36 hours'
-            )
+        AND marcado_em >= (
+          $3::timestamp -
+          INTERVAL '36 hours'
+        )
 
-        AND marcado_em <=
-            $3::timestamp
+        AND (
+          marcado_em < $3::timestamp
+
+          OR (
+            $4::boolean
+            AND marcado_em = $3::timestamp
+          )
+        )
 
       ORDER BY
         marcado_em DESC,
         id DESC
 
       LIMIT 1
-      `,
-      [
-        funcionarioId,
-        empresaId,
-        agora,
-      ]
-    );
 
-  if (!entradas.length) {
+    )
+
+    SELECT
+      p.id,
+      p.empresa_id,
+      p.funcionario_id,
+      p.tipo,
+      p.marcado_em,
+
+      (
+        EXTRACT(
+          EPOCH FROM (
+            e.marcado_em
+            AT TIME ZONE 'America/Sao_Paulo'
+          )
+        ) * 1000
+      )::bigint AS jornada_inicio_ms
+
+    FROM ultima_entrada e
+
+    JOIN pontos p
+
+      ON p.funcionario_id = $1
+      AND p.empresa_id = $2
+
+      AND (
+        p.marcado_em,
+        p.id
+      ) >= (
+        e.marcado_em,
+        e.id
+      )
+
+      AND (
+        p.marcado_em < $3::timestamp
+
+        OR (
+          $4::boolean
+          AND p.marcado_em = $3::timestamp
+        )
+      )
+
+    ORDER BY
+      p.marcado_em ASC,
+      p.id ASC
+    `,
+    [
+      funcionarioId,
+      empresaId,
+      referencia,
+      incluirReferencia,
+    ]
+  );
+
+
+  /* =======================================================
+     NENHUMA JORNADA ENCONTRADA
+  ======================================================= */
+
+  if (!rows.length) {
     return null;
   }
 
-  const entrada =
-    entradas[0];
 
-  /*
-    Verificar se existe saída depois dessa entrada.
+  /* =======================================================
+     JORNADA JÁ ENCERRADA
+  ======================================================= */
 
-    Se existir, a jornada já terminou.
-  */
-  const { rows: saidas } =
-    await pool.query(
-      `
-      SELECT
-        id,
-        empresa_id,
-        funcionario_id,
-        tipo,
-        marcado_em
+  const possuiSaida = rows.some(
+    ponto => ponto.tipo === "saida"
+  );
 
-      FROM pontos
-
-      WHERE funcionario_id = $1
-        AND empresa_id = $2
-        AND tipo = 'saida'
-
-        AND marcado_em >
-            $3::timestamp
-
-        AND marcado_em <=
-            (
-              $3::timestamp +
-              INTERVAL '36 hours'
-            )
-
-      ORDER BY
-        marcado_em ASC,
-        id ASC
-
-      LIMIT 1
-      `,
-      [
-        funcionarioId,
-        empresaId,
-        entrada.marcado_em,
-      ]
-    );
-
-  /*
-    Encontrou saída depois da última entrada:
-    jornada encerrada.
-  */
-  if (saidas.length) {
+  if (possuiSaida) {
     return null;
   }
 
-  /*
-    Jornada ainda está aberta.
 
-    Pegamos todas as batidas desde a entrada.
-  */
-  const { rows: batidas } =
-    await pool.query(
-      `
-      SELECT
-        id,
-        empresa_id,
-        funcionario_id,
-        tipo,
-        marcado_em
+  /* =======================================================
+     INÍCIO REAL DA JORNADA
+  ======================================================= */
 
-      FROM pontos
+  const jornadaInicioMs = Number(
+    rows[0].jornada_inicio_ms
+  );
 
-      WHERE funcionario_id = $1
-        AND empresa_id = $2
 
-        AND marcado_em >=
-            $3::timestamp
+  /* =======================================================
+     ORGANIZAR BATIDAS
+  ======================================================= */
 
-        AND marcado_em <=
-            $4::timestamp
+  const batidas = rows.map(
+    ({
+      jornada_inicio_ms,
+      ...ponto
+    }) => ponto
+  );
 
-      ORDER BY
-        marcado_em ASC,
-        id ASC
-      `,
-      [
-        funcionarioId,
-        empresaId,
-        entrada.marcado_em,
-        agora,
-      ]
-    );
 
-  if (!batidas.length) {
-    return null;
-  }
+  /* =======================================================
+     RETORNAR JORNADA ABERTA
+  ======================================================= */
 
   return {
-    entrada,
+    entrada: batidas[0],
+
     batidas,
+
     jornada_aberta: true,
+
+    jornada_inicio_ms: jornadaInicioMs,
   };
 }
 
@@ -1194,6 +1196,9 @@ exports.statusBatidas =
 
         turno_aberto:
           Boolean(turno),
+
+        jornada_inicio_ms:
+          turno?.jornada_inicio_ms ?? null,
 
         ultima_batida:
           ultimaBatida,
@@ -1615,6 +1620,9 @@ exports.bater =
             Boolean(
               turnoAtualizado
             ),
+
+          jornada_inicio_ms:
+            turnoAtualizado?.jornada_inicio_ms ?? null,
         });
 
     } catch (err) {
@@ -1821,7 +1829,7 @@ exports.auto =
          LOG DO PONTO AUTOMÁTICO
       ===================================== */
 
-            const nomesBatidas = {
+      const nomesBatidas = {
         entrada:
           "Entrada",
 
@@ -2306,10 +2314,10 @@ exports.ajustar =
         ferias = false,
 
         falta_justificada =
-          false,
+        false,
 
         justificativa_falta =
-          "",
+        "",
 
         feriado = false,
       } = req.body;
@@ -2875,8 +2883,8 @@ exports.ajustar =
 
             faltaJustificadaBool
               ? String(
-                  justificativa_falta
-                ).trim()
+                justificativa_falta
+              ).trim()
               : null,
 
             feriadoBool,
@@ -2950,8 +2958,8 @@ exports.ajustar =
             justificativa_falta:
               faltaJustificadaBool
                 ? String(
-                    justificativa_falta
-                  ).trim()
+                  justificativa_falta
+                ).trim()
                 : null,
 
             feriado:
@@ -3004,8 +3012,8 @@ exports.ajustar =
             justificativa_falta:
               faltaJustificadaBool
                 ? String(
-                    justificativa_falta
-                  ).trim()
+                  justificativa_falta
+                ).trim()
                 : null,
 
             feriado:
@@ -3269,39 +3277,39 @@ exports.ajustar =
       const dataHoraEntrada =
         horas.entrada
           ? montarDataHoraComDia(
-              dataISO,
-              horas.entrada,
-              diasAdicionais.entrada
-            )
+            dataISO,
+            horas.entrada,
+            diasAdicionais.entrada
+          )
           : null;
 
       const dataHoraIntervalo =
         horas.intervalo
           ? montarDataHoraComDia(
-              dataISO,
-              horas.intervalo,
-              diasAdicionais
-                .intervalo_inicio
-            )
+            dataISO,
+            horas.intervalo,
+            diasAdicionais
+              .intervalo_inicio
+          )
           : null;
 
       const dataHoraRetorno =
         horas.retorno
           ? montarDataHoraComDia(
-              dataISO,
-              horas.retorno,
-              diasAdicionais
-                .intervalo_fim
-            )
+            dataISO,
+            horas.retorno,
+            diasAdicionais
+              .intervalo_fim
+          )
           : null;
 
       const dataHoraSaida =
         horas.saida
           ? montarDataHoraComDia(
-              dataISO,
-              horas.saida,
-              diasAdicionais.saida
-            )
+            dataISO,
+            horas.saida,
+            diasAdicionais.saida
+          )
           : null;
 
       /* =====================================
@@ -3608,7 +3616,7 @@ exports.ajustar =
           "ROLLBACK"
         );
       } catch (
-        rollbackError
+      rollbackError
       ) {
         console.error(
           "Erro no rollback do ajuste:",
@@ -4830,7 +4838,7 @@ exports.lancarHorarioPadraoMes =
           "ROLLBACK"
         );
       } catch (
-        rollbackError
+      rollbackError
       ) {
         console.error(
           "Erro no rollback do horário padrão:",
@@ -4927,27 +4935,27 @@ exports.sincronizarOffline =
           req.body?.pontos
         )
           ? [...req.body.pontos].sort(
-              (a, b) => {
-                const dataA =
-                  new Date(
-                    a?.horario_dispositivo
-                  ).getTime();
+            (a, b) => {
+              const dataA =
+                new Date(
+                  a?.horario_dispositivo
+                ).getTime();
 
-                const dataB =
-                  new Date(
-                    b?.horario_dispositivo
-                  ).getTime();
+              const dataB =
+                new Date(
+                  b?.horario_dispositivo
+                ).getTime();
 
-                if (
-                  Number.isNaN(dataA) ||
-                  Number.isNaN(dataB)
-                ) {
-                  return 0;
-                }
-
-                return dataA - dataB;
+              if (
+                Number.isNaN(dataA) ||
+                Number.isNaN(dataB)
+              ) {
+                return 0;
               }
-            )
+
+              return dataA - dataB;
+            }
+          )
           : [];
 
       if (!pontos.length) {
@@ -5407,45 +5415,30 @@ exports.sincronizarOffline =
              pelo frontend posteriormente.
           ================================= */
 
-          const ultimaAntes =
-            await client.query(
-              `
-              SELECT
-                id,
-                tipo,
-                marcado_em
+          /* =============================================
+   BUSCAR JORNADA NO HORÁRIO ORIGINAL DA BATIDA
 
-              FROM pontos
+   Usa a mesma regra das batidas online.
+============================================= */
 
-              WHERE funcionario_id = $1
-                AND empresa_id = $2
-                AND marcado_em <
-                    $3::timestamp
-                AND marcado_em >=
-                    (
-                      $3::timestamp -
-                      INTERVAL '36 hours'
-                    )
+          const turnoAntes =
+            await buscarTurnoAberto(
+              funcionarioId,
+              empresaId,
+              {
+                referencia: marcadoEm,
 
-              ORDER BY
-                marcado_em DESC,
-                id DESC
+                executor: client,
 
-              LIMIT 1
-              `,
-              [
-                funcionarioId,
-                empresaId,
-                marcadoEm,
-              ]
+                incluirReferencia: false,
+              }
             );
 
 
           const ultimaBatida =
-            ultimaAntes.rows[0]
-              ?.tipo ||
-            null;
-
+            obterUltimaBatidaDoTurno(
+              turnoAntes
+            )?.tipo || null;
 
           const permissoes =
             getPermissoesPorUltimaBatida(
@@ -5796,9 +5789,9 @@ exports.sincronizarOffline =
     }
   };
 
-  /* =========================================================
-   BUSCAR FUNCIONÁRIO POR CPF
-   + PONTOS DA JORNADA DE HOJE
+/* =========================================================
+ BUSCAR FUNCIONÁRIO POR CPF
+ + PONTOS DA JORNADA DE HOJE
 ========================================================= */
 exports.buscarPorCPF =
   async (req, res) => {

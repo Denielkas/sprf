@@ -11,7 +11,7 @@ import {
 } from "react-router-dom";
 
 import {
-  apiFace,
+  reconhecerFace,
 } from "../../services/apiFace";
 
 import fundoPadrao from "../../assets/logo/hotel.jpg";
@@ -158,22 +158,22 @@ export default function Reconhecimento() {
     }, []);
 
 
-/* =========================================================
-   EMPRESA ID DO TERMINAL LOGADO
+  /* =========================================================
+     EMPRESA ID DO TERMINAL LOGADO
+  
+     IMPORTANTE:
+     A empresa do usuário autenticado tem prioridade.
+     identidade_empresa é usada somente como fallback visual.
+  ========================================================= */
 
-   IMPORTANTE:
-   A empresa do usuário autenticado tem prioridade.
-   identidade_empresa é usada somente como fallback visual.
-========================================================= */
-
-const empresaId =
-  Number(
-    usuario?.empresa_id ||
-    usuario?.empresa?.id ||
-    empresaSalva?.empresa_id ||
-    empresaSalva?.id ||
-    0
-  ) || null;
+  const empresaId =
+    Number(
+      usuario?.empresa_id ||
+      usuario?.empresa?.id ||
+      empresaSalva?.empresa_id ||
+      empresaSalva?.id ||
+      0
+    ) || null;
 
 
   /* =========================================================
@@ -597,17 +597,10 @@ const empresaId =
           ================================================= */
 
           const response =
-            await apiFace.post(
-              "/recognize",
-              {
-
-                image_base64:
-                  frame,
-
-                empresa_id:
-                  empresaId,
-              }
-            );
+            await reconhecerFace({
+              image_base64: frame,
+              empresa_id: empresaId,
+            });
 
           const data =
             response?.data ||
@@ -728,10 +721,10 @@ const empresaId =
 
             const distancia =
               typeof data.distance ===
-              "number"
+                "number"
                 ? data.distance.toFixed(
-                    3
-                  )
+                  3
+                )
                 : "-";
 
             console.log(

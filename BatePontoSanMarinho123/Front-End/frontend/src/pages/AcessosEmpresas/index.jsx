@@ -7,41 +7,127 @@ import { api } from "../../services/api";
 
 import "./acessosEmpresas.css";
 
-export default function AcessosEmpresas() {
-  /* =========================================================
+/* =========================================================
+   CONFIGURAÇÕES DOS ACESSOS
+========================================================= */
+
+const TIPOS_ACESSO = [
+  {
+    role: "rh_empresa",
+    titulo: "RH da Empresa",
+    icone: "RH",
+    duracaoPadrao: "8h",
+    descricao:
+      "Acesso ao painel administrativo, funcionários, relatórios e banco de horas.",
+  },
+  {
+    role: "ponto_empresa",
+    titulo: "Terminal de Ponto",
+    icone: "⏱",
+    duracaoPadrao: "30d",
+    descricao:
+      "Acesso destinado ao dispositivo utilizado para registrar o ponto.",
+  },
+];
+
+/* =========================================================
+   DURAÇÕES DAS SESSÕES
+========================================================= */
+
+const DURACOES_SESSAO = [
+  { value: "4h", label: "4 horas" },
+  { value: "8h", label: "8 horas" },
+  { value: "12h", label: "12 horas" },
+  { value: "1d", label: "1 dia" },
+  { value: "7d", label: "7 dias" },
+  { value: "15d", label: "15 dias" },
+  { value: "30d", label: "30 dias" },
+  { value: "60d", label: "60 dias" },
+  { value: "90d", label: "90 dias" },
+];
+
+/* =========================================================
+   ÍCONE DE MOSTRAR E OCULTAR SENHA
+========================================================= */
+
+function IconeSenha({ visivel }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="21"
+      height="21"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {visivel ? (
+        <>
+          <path d="M3 3l18 18" />
+
+          <path d="M10.6 10.7a2 2 0 002.7 2.7" />
+
+          <path d="M9.8 5.2A10.8 10.8 0 0112 5c7 0 10 7 10 7a13.8 13.8 0 01-2.1 3.1" />
+
+          <path d="M6.2 6.2C3.5 8.1 2 12 2 12s3 7 10 7a10 10 0 005.8-1.8" />
+        </>
+      ) : (
+        <>
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+
+          <circle
+            cx="12"
+            cy="12"
+            r="3"
+          />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/* =========================================================
+   CARD INDIVIDUAL DE ACESSO
+========================================================= */
+
+function CardAcesso({
+  empresaId,
+  configuracao,
+  acesso,
+  onAtualizado,
+}) {
+  const {
+    role,
+    titulo,
+    icone,
+    descricao,
+    duracaoPadrao,
+  } = configuracao;
+
+  /* =======================================================
      ESTADOS
-  ========================================================= */
-
-  const [empresas, setEmpresas] =
-    useState([]);
-
-  const [empresaId, setEmpresaId] =
-    useState("");
-
-  const [role, setRole] =
-    useState("rh_empresa");
+  ======================================================= */
 
   const [username, setUsername] =
-    useState("");
+    useState(acesso?.username || "");
 
   const [password, setPassword] =
     useState("");
 
-  /* =========================================================
-     DURAÇÃO DA SESSÃO
-
-     RH começa com 8 horas.
-     Ponto começa com 30 dias.
-  ========================================================= */
+  const [mostrarSenha, setMostrarSenha] =
+    useState(false);
 
   const [sessaoDuracao, setSessaoDuracao] =
-    useState("8h");
+    useState(
+      acesso?.sessao_duracao ||
+      duracaoPadrao
+    );
 
   const [loading, setLoading] =
     useState(false);
-
-  const [loadingEmpresas, setLoadingEmpresas] =
-    useState(true);
 
   const [erro, setErro] =
     useState("");
@@ -49,57 +135,609 @@ export default function AcessosEmpresas() {
   const [sucesso, setSucesso] =
     useState("");
 
-  /* =========================================================
-     OPÇÕES DE DURAÇÃO
-  ========================================================= */
+  const acessoExiste =
+    Boolean(acesso?.id);
 
-  const duracoesSessao = [
-    {
-      value: "4h",
-      label: "4 horas",
-    },
-    {
-      value: "8h",
-      label: "8 horas",
-    },
-    {
-      value: "12h",
-      label: "12 horas",
-    },
-    {
-      value: "1d",
-      label: "1 dia",
-    },
-    {
-      value: "7d",
-      label: "7 dias",
-    },
-    {
-      value: "15d",
-      label: "15 dias",
-    },
-    {
-      value: "30d",
-      label: "30 dias",
-    },
-    {
-      value: "60d",
-      label: "60 dias",
-    },
-    {
-      value: "90d",
-      label: "90 dias",
-    },
-  ];
+  /* =======================================================
+     ATUALIZAR CAMPOS QUANDO O ACESSO MUDAR
+  ======================================================= */
 
-  /* =========================================================
+  useEffect(() => {
+    setUsername(
+      acesso?.username || ""
+    );
+
+    setSessaoDuracao(
+      acesso?.sessao_duracao ||
+      duracaoPadrao
+    );
+
+    setPassword("");
+    setMostrarSenha(false);
+
+  }, [
+    empresaId,
+    acesso?.id,
+    acesso?.username,
+    acesso?.sessao_duracao,
+    duracaoPadrao,
+  ]);
+
+  /* =======================================================
+     LIMPAR MENSAGENS
+  ======================================================= */
+
+  function limparMensagens() {
+    setErro("");
+    setSucesso("");
+  }
+
+  /* =======================================================
+     CRIAR OU ATUALIZAR ACESSO
+  ======================================================= */
+
+  async function salvarAcesso(event) {
+    event.preventDefault();
+
+    if (loading) {
+      return;
+    }
+
+    limparMensagens();
+
+    /* =====================================================
+       VALIDAR EMPRESA
+    ===================================================== */
+
+    if (!empresaId) {
+      setErro(
+        "Selecione uma empresa."
+      );
+
+      return;
+    }
+
+    /* =====================================================
+       VALIDAR USUÁRIO
+    ===================================================== */
+
+    const usuario =
+      username.trim();
+
+    if (
+      usuario.length < 3 ||
+      usuario.length > 100
+    ) {
+      setErro(
+        "O usuário deve possuir entre 3 e 100 caracteres."
+      );
+
+      return;
+    }
+
+    /* =====================================================
+       VALIDAR SENHA
+
+       Obrigatória somente ao criar um acesso.
+    ===================================================== */
+
+    if (
+      !acessoExiste &&
+      !password
+    ) {
+      setErro(
+        "Informe uma senha para criar o acesso."
+      );
+
+      return;
+    }
+
+    if (
+      password &&
+      password.trim().length < 6
+    ) {
+      setErro(
+        "A senha deve possuir pelo menos 6 caracteres."
+      );
+
+      return;
+    }
+
+    if (
+      password &&
+      new TextEncoder()
+        .encode(password).length > 72
+    ) {
+      setErro(
+        "A senha excede o limite de 72 bytes."
+      );
+
+      return;
+    }
+
+    /* =====================================================
+       VALIDAR DURAÇÃO
+    ===================================================== */
+
+    if (
+      !DURACOES_SESSAO.some(
+        (item) =>
+          item.value === sessaoDuracao
+      )
+    ) {
+      setErro(
+        "Duração da sessão inválida."
+      );
+
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const dados = {
+        username: usuario,
+
+        sessao_duracao:
+          sessaoDuracao,
+      };
+
+      /*
+        Se o campo estiver vazio,
+        não enviamos uma nova senha.
+      */
+
+      if (password) {
+        dados.password = password;
+      }
+
+      let response;
+
+      /* ===================================================
+         ATUALIZAR ACESSO EXISTENTE
+      =================================================== */
+
+      if (acessoExiste) {
+        response = await api.put(
+          `/auth/admin-empresa/${empresaId}/${role}`,
+          dados
+        );
+
+      } else {
+
+        /* =================================================
+           CRIAR NOVO ACESSO
+        ================================================= */
+
+        response = await api.post(
+          "/auth/admin-empresa",
+          {
+            ...dados,
+
+            empresa_id:
+              Number(empresaId),
+
+            role,
+          }
+        );
+      }
+
+      /* ===================================================
+         ATUALIZAR DADOS NA TELA
+      =================================================== */
+
+      if (response.data?.admin) {
+        onAtualizado(
+          empresaId,
+          role,
+          response.data.admin
+        );
+      }
+
+      setSucesso(
+        response.data?.message ||
+        (
+          acessoExiste
+            ? "Acesso atualizado com sucesso."
+            : "Acesso criado com sucesso."
+        )
+      );
+
+      /*
+        Por segurança, limpar a senha
+        após salvar.
+      */
+
+      setPassword("");
+      setMostrarSenha(false);
+
+    } catch (error) {
+      setErro(
+        error.response?.data?.error ||
+        "Não foi possível salvar o acesso."
+      );
+
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /* =======================================================
+     VERIFICAR ALTERAÇÕES
+  ======================================================= */
+
+  const possuiAlteracoes =
+    !acessoExiste ||
+    username.trim() !== acesso?.username ||
+    Boolean(password) ||
+    sessaoDuracao !==
+      (
+        acesso?.sessao_duracao ||
+        duracaoPadrao
+      );
+
+  /* =======================================================
+     JSX
+  ======================================================= */
+
+  return (
+    <section className="acessoCard">
+
+      {/* CABEÇALHO */}
+
+      <div className="acessoCardHeader">
+
+        <div className="acessoIcon">
+          {icone}
+        </div>
+
+        <div className="acessoCardTitulo">
+
+          <h2>
+            {titulo}
+          </h2>
+
+          <p>
+            {descricao}
+          </p>
+
+        </div>
+
+      </div>
+
+      {/* STATUS DO ACESSO */}
+
+      <div className="acessoStatusLinha">
+
+        <span
+          className={
+            `acessoStatus ${
+              acessoExiste
+                ? acesso.ativo
+                  ? "ativo"
+                  : "inativo"
+                : "pendente"
+            }`
+          }
+        >
+          {acessoExiste
+            ? acesso.ativo
+              ? "Acesso ativo"
+              : "Acesso desativado"
+            : "Acesso não cadastrado"}
+        </span>
+
+      </div>
+
+      {/* USUÁRIO ATUAL */}
+
+      {acessoExiste && (
+        <div className="acessoAtual">
+
+          <span>
+            Usuário cadastrado
+          </span>
+
+          <strong>
+            {acesso.username}
+          </strong>
+
+          <small>
+            Senha cadastrada e protegida
+          </small>
+
+        </div>
+      )}
+
+      {/* MENSAGENS */}
+
+      {erro && (
+        <div
+          className="acessoMensagem erro"
+          role="alert"
+        >
+          {erro}
+        </div>
+      )}
+
+      {sucesso && (
+        <div
+          className="acessoMensagem sucesso"
+          role="status"
+        >
+          {sucesso}
+        </div>
+      )}
+
+      {/* FORMULÁRIO */}
+
+      <form
+        className="acessoForm"
+        onSubmit={salvarAcesso}
+      >
+
+        {/* USUÁRIO */}
+
+        <div className="acessoCampo">
+
+          <label
+            htmlFor={`username-${role}`}
+          >
+            Nome de usuário
+          </label>
+
+          <input
+            id={`username-${role}`}
+            type="text"
+            value={username}
+            onChange={(e) => {
+              setUsername(
+                e.target.value
+              );
+
+              limparMensagens();
+            }}
+            placeholder={
+              role === "rh_empresa"
+                ? "Ex.: empresa.rh"
+                : "Ex.: empresa.ponto"
+            }
+            autoComplete="off"
+            maxLength={100}
+            disabled={loading}
+            required
+          />
+
+          <small>
+            {acessoExiste
+              ? "Você pode alterar o usuário atual."
+              : "Defina o usuário utilizado no login."}
+          </small>
+
+        </div>
+
+        {/* SENHA */}
+
+        <div className="acessoCampo">
+
+          <label
+            htmlFor={`password-${role}`}
+          >
+            {acessoExiste
+              ? "Nova senha"
+              : "Senha"}
+          </label>
+
+          <div className="acessoSenhaWrapper">
+
+            <input
+              id={`password-${role}`}
+              type={
+                mostrarSenha
+                  ? "text"
+                  : "password"
+              }
+              value={password}
+              onChange={(e) => {
+                setPassword(
+                  e.target.value
+                );
+
+                limparMensagens();
+              }}
+              placeholder={
+                acessoExiste
+                  ? "Digite para alterar a senha"
+                  : "Mínimo 6 caracteres"
+              }
+              autoComplete="new-password"
+              disabled={loading}
+              required={!acessoExiste}
+            />
+
+            <button
+              type="button"
+              className="btnMostrarSenha"
+              onClick={() => {
+                setMostrarSenha(
+                  (anterior) =>
+                    !anterior
+                );
+              }}
+              title={
+                mostrarSenha
+                  ? "Ocultar senha"
+                  : "Mostrar senha"
+              }
+              aria-label={
+                mostrarSenha
+                  ? "Ocultar senha"
+                  : "Mostrar senha"
+              }
+              aria-pressed={mostrarSenha}
+              disabled={loading}
+            >
+              <IconeSenha
+                visivel={mostrarSenha}
+              />
+            </button>
+
+          </div>
+
+          <small>
+            {acessoExiste
+              ? "Deixe em branco para manter a senha atual."
+              : "Recomendamos uma senha forte e exclusiva."}
+          </small>
+
+        </div>
+
+        {/* DURAÇÃO DA SESSÃO */}
+
+        <div className="acessoCampo">
+
+          <label
+            htmlFor={`sessao-${role}`}
+          >
+            Duração da sessão
+          </label>
+
+          <select
+            id={`sessao-${role}`}
+            value={sessaoDuracao}
+            onChange={(e) => {
+              setSessaoDuracao(
+                e.target.value
+              );
+
+              limparMensagens();
+            }}
+            disabled={loading}
+          >
+            {DURACOES_SESSAO.map(
+              (duracao) => (
+                <option
+                  key={duracao.value}
+                  value={duracao.value}
+                >
+                  {duracao.label}
+                </option>
+              )
+            )}
+          </select>
+
+          <small>
+            {role === "rh_empresa"
+              ? "Padrão recomendado: 8 horas."
+              : "Padrão recomendado: 30 dias."}
+          </small>
+
+        </div>
+
+        {/* BOTÃO SALVAR */}
+
+        <button
+          type="submit"
+          className="btnCriarAcesso"
+          disabled={
+            loading ||
+            !possuiAlteracoes
+          }
+        >
+          {loading
+            ? "Salvando..."
+            : acessoExiste
+              ? "Salvar alterações"
+              : "Criar acesso"}
+        </button>
+
+        {/* CANCELAR ALTERAÇÕES */}
+
+        {acessoExiste &&
+          possuiAlteracoes && (
+            <button
+              type="button"
+              className="btnCancelarAcesso"
+              disabled={loading}
+              onClick={() => {
+                setUsername(
+                  acesso.username
+                );
+
+                setPassword("");
+
+                setMostrarSenha(false);
+
+                setSessaoDuracao(
+                  acesso.sessao_duracao ||
+                  duracaoPadrao
+                );
+
+                limparMensagens();
+              }}
+            >
+              Cancelar alterações
+            </button>
+          )}
+
+      </form>
+
+    </section>
+  );
+}
+
+/* =========================================================
+   PÁGINA PRINCIPAL
+========================================================= */
+
+export default function AcessosEmpresas() {
+
+  /* =======================================================
+     ESTADOS
+  ======================================================= */
+
+  const [empresas, setEmpresas] =
+    useState([]);
+
+  const [empresaId, setEmpresaId] =
+    useState("");
+
+  const [dadosAcessos, setDadosAcessos] =
+    useState(null);
+
+  const [
+    loadingEmpresas,
+    setLoadingEmpresas,
+  ] = useState(true);
+
+  const [
+    loadingAcessos,
+    setLoadingAcessos,
+  ] = useState(false);
+
+  const [
+    erroEmpresas,
+    setErroEmpresas,
+  ] = useState("");
+
+  const [
+    erroAcessos,
+    setErroAcessos,
+  ] = useState("");
+
+  const [
+    versaoConsulta,
+    setVersaoConsulta,
+  ] = useState(0);
+
+  /* =======================================================
      CARREGAR EMPRESAS
-  ========================================================= */
+  ======================================================= */
 
   async function carregarEmpresas() {
     try {
       setLoadingEmpresas(true);
-      setErro("");
+      setErroEmpresas("");
 
       const response =
         await api.get(
@@ -108,17 +746,6 @@ export default function AcessosEmpresas() {
 
       const dados =
         response.data;
-
-      /*
-        Aceita diferentes formatos
-        caso seu controller retorne:
-
-        [...]
-
-        ou
-
-        { empresas: [...] }
-      */
 
       const lista =
         Array.isArray(dados)
@@ -131,35 +758,157 @@ export default function AcessosEmpresas() {
 
       setEmpresas(lista);
 
+      /*
+        Limpar seleção caso a empresa
+        não esteja mais disponível.
+      */
+
+      setEmpresaId((atual) => {
+        if (
+          atual &&
+          !lista.some(
+            (empresa) =>
+              String(empresa.id) === atual
+          )
+        ) {
+          return "";
+        }
+
+        return atual;
+      });
+
     } catch (error) {
-      console.error(
-        "Erro ao carregar empresas:",
-        error
-      );
-
-      setErro(
+      setErroEmpresas(
         error.response?.data?.error ||
-          "Não foi possível carregar as empresas."
+        "Não foi possível carregar as empresas."
       );
-
-      setEmpresas([]);
 
     } finally {
       setLoadingEmpresas(false);
     }
   }
 
-  /* =========================================================
-     CARREGAR AO ABRIR
-  ========================================================= */
+  /* =======================================================
+     CARREGAR EMPRESAS AO ABRIR
+  ======================================================= */
 
   useEffect(() => {
     carregarEmpresas();
   }, []);
 
-  /* =========================================================
+  /* =======================================================
+     BUSCAR ACESSOS DA EMPRESA SELECIONADA
+  ======================================================= */
+
+  useEffect(() => {
+
+    let cancelado = false;
+
+    setDadosAcessos(null);
+    setErroAcessos("");
+
+    if (!empresaId) {
+      setLoadingAcessos(false);
+
+      return;
+    }
+
+    async function carregarAcessos() {
+      try {
+        setLoadingAcessos(true);
+
+        const response = await api.get(
+          `/auth/admin-empresa/${empresaId}`
+        );
+
+        if (cancelado) {
+          return;
+        }
+
+        if (
+          !response.data?.acessos ||
+          String(
+            response.data?.empresa?.id
+          ) !== String(empresaId)
+        ) {
+          throw new Error(
+            "Resposta inválida ao consultar os acessos."
+          );
+        }
+
+        setDadosAcessos({
+          empresaId:
+            String(empresaId),
+
+          acessos:
+            response.data.acessos,
+        });
+
+      } catch (error) {
+        if (cancelado) {
+          return;
+        }
+
+        setDadosAcessos(null);
+
+        setErroAcessos(
+          error.response?.data?.error ||
+          "Não foi possível consultar os acessos."
+        );
+
+      } finally {
+        if (!cancelado) {
+          setLoadingAcessos(false);
+        }
+      }
+    }
+
+    carregarAcessos();
+
+    return () => {
+      cancelado = true;
+    };
+
+  }, [
+    empresaId,
+    versaoConsulta,
+  ]);
+
+  /* =======================================================
+     ATUALIZAR ACESSO APÓS SALVAR
+  ======================================================= */
+
+  function atualizarAcessoNaTela(
+    empresaAlterada,
+    role,
+    acessoAtualizado
+  ) {
+    setDadosAcessos((anterior) => {
+
+      if (
+        !anterior ||
+        anterior.empresaId !==
+          String(empresaAlterada)
+      ) {
+        return anterior;
+      }
+
+      return {
+        ...anterior,
+
+        acessos: {
+          ...anterior.acessos,
+
+          [role]:
+            acessoAtualizado,
+        },
+      };
+    });
+  }
+
+  /* =======================================================
      EMPRESA SELECIONADA
-  ========================================================= */
+  ======================================================= */
 
   const empresaSelecionada =
     empresas.find(
@@ -168,197 +917,26 @@ export default function AcessosEmpresas() {
         String(empresaId)
     );
 
-  /* =========================================================
-     ALTERAR TIPO DE ACESSO
+  const acessosCarregados =
+    dadosAcessos?.empresaId ===
+      String(empresaId) &&
+    Boolean(dadosAcessos?.acessos);
 
-     Ao trocar o tipo:
-     RH -> 8 horas
-     Ponto -> 30 dias
-  ========================================================= */
-
-  function alterarTipoAcesso(
-    novoRole
-  ) {
-    setRole(novoRole);
-
-    if (
-      novoRole === "rh_empresa"
-    ) {
-      setSessaoDuracao("8h");
-    }
-
-    if (
-      novoRole === "ponto_empresa"
-    ) {
-      setSessaoDuracao("30d");
-    }
-
-    setErro("");
-    setSucesso("");
-  }
-
-  /* =========================================================
-     CRIAR LOGIN
-  ========================================================= */
-
-  async function cadastrarAcesso(event) {
-    event.preventDefault();
-
-    setErro("");
-    setSucesso("");
-
-    /* =======================================================
-       VALIDAÇÕES
-    ======================================================= */
-
-    if (!empresaId) {
-      setErro(
-        "Selecione uma empresa."
-      );
-
-      return;
-    }
-
-    if (!username.trim()) {
-      setErro(
-        "Informe o usuário."
-      );
-
-      return;
-    }
-
-    if (
-      username.trim().length < 3
-    ) {
-      setErro(
-        "O usuário precisa ter pelo menos 3 caracteres."
-      );
-
-      return;
-    }
-
-    if (!password) {
-      setErro(
-        "Informe a senha."
-      );
-
-      return;
-    }
-
-    if (
-      password.length < 6
-    ) {
-      setErro(
-        "A senha precisa ter pelo menos 6 caracteres."
-      );
-
-      return;
-    }
-
-    if (
-      role !== "rh_empresa" &&
-      role !== "ponto_empresa"
-    ) {
-      setErro(
-        "Tipo de acesso inválido."
-      );
-
-      return;
-    }
-
-    if (!sessaoDuracao) {
-      setErro(
-        "Selecione a duração da sessão."
-      );
-
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      /* =====================================================
-         BACKEND
-
-         POST /api/auth/admin-empresa
-      ===================================================== */
-
-      const response =
-        await api.post(
-          "/auth/admin-empresa",
-          {
-            empresa_id:
-              Number(empresaId),
-
-            username:
-              username.trim(),
-
-            password,
-
-            role,
-
-            sessao_duracao:
-              sessaoDuracao,
-          }
-        );
-
-      const tipo =
-        role === "rh_empresa"
-          ? "RH"
-          : "Ponto";
-
-      const duracaoSelecionada =
-        duracoesSessao.find(
-          (item) =>
-            item.value ===
-            sessaoDuracao
-        );
-
-      setSucesso(
-        response.data?.message ||
-          `Login de ${tipo} criado com sucesso. Sessão: ${
-            duracaoSelecionada?.label ||
-            sessaoDuracao
-          }.`
-      );
-
-      /* =====================================================
-         LIMPAR CAMPOS
-      ===================================================== */
-
-      setUsername("");
-      setPassword("");
-
-    } catch (error) {
-      console.error(
-        "Erro ao cadastrar acesso:",
-        error
-      );
-
-      setErro(
-        error.response?.data?.error ||
-          "Erro ao cadastrar login da empresa."
-      );
-
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  /* =========================================================
+  /* =======================================================
      JSX
-  ========================================================= */
+  ======================================================= */
 
   return (
     <div className="acessosPage">
 
-      {/* =====================================================
+      {/* ===================================================
           CABEÇALHO
-      ===================================================== */}
+      =================================================== */}
 
       <section className="acessosHeader">
 
         <div>
+
           <span className="acessosTag">
             Super Administrador
           </span>
@@ -368,21 +946,18 @@ export default function AcessosEmpresas() {
           </h1>
 
           <p>
-            Cadastre os usuários de RH e
-            do terminal de ponto de cada
-            empresa.
+            Consulte, crie e gerencie os
+            usuários de RH e do terminal
+            de ponto de cada empresa.
           </p>
+
         </div>
 
         <button
           type="button"
           className="btnAtualizarEmpresas"
-          onClick={
-            carregarEmpresas
-          }
-          disabled={
-            loadingEmpresas
-          }
+          onClick={carregarEmpresas}
+          disabled={loadingEmpresas}
         >
           {loadingEmpresas
             ? "Carregando..."
@@ -391,408 +966,259 @@ export default function AcessosEmpresas() {
 
       </section>
 
-      {/* =====================================================
-          CONTEÚDO
-      ===================================================== */}
+      {/* ===================================================
+          SELEÇÃO DA EMPRESA
+      =================================================== */}
 
-      <div className="acessosGrid">
+      <section className="acessoCard acessoEmpresaCard">
 
-        {/* ===================================================
-            FORMULÁRIO
-        =================================================== */}
+        <div className="acessoCardHeader">
 
-        <section className="acessoCard">
+          <div className="acessoIcon">
+            🏢
+          </div>
 
-          <div className="acessoCardHeader">
+          <div>
 
-            <div className="acessoIcon">
-              👤
-            </div>
+            <h2>
+              Selecionar empresa
+            </h2>
 
-            <div>
-              <h2>
-                Novo acesso
-              </h2>
-
-              <p>
-                Crie um login vinculado
-                a uma empresa.
-              </p>
-            </div>
+            <p>
+              Escolha a empresa que deseja
+              gerenciar.
+            </p>
 
           </div>
 
-          {/* =================================================
-              MENSAGENS
-          ================================================= */}
+        </div>
 
-          {erro && (
-            <div className="acessoMensagem erro">
-              {erro}
-            </div>
-          )}
+        {erroEmpresas && (
+          <div
+            className="acessoMensagem erro"
+            role="alert"
+          >
+            {erroEmpresas}
+          </div>
+        )}
 
-          {sucesso && (
-            <div className="acessoMensagem sucesso">
-              {sucesso}
-            </div>
-          )}
+        <div className="acessoCampo">
 
-          <form
-            className="acessoForm"
-            onSubmit={
-              cadastrarAcesso
+          <label htmlFor="empresa">
+            Empresa
+          </label>
+
+          <select
+            id="empresa"
+            value={empresaId}
+            onChange={(e) => {
+              setDadosAcessos(null);
+              setErroAcessos("");
+
+              setEmpresaId(
+                e.target.value
+              );
+            }}
+            disabled={
+              loadingEmpresas
             }
           >
 
-            {/* ===============================================
-                EMPRESA
-            =============================================== */}
+            <option value="">
+              {loadingEmpresas
+                ? "Carregando empresas..."
+                : "Selecione uma empresa"}
+            </option>
 
-            <div className="acessoCampo">
-
-              <label htmlFor="empresa">
-                Empresa
-              </label>
-
-              <select
-                id="empresa"
-                value={
-                  empresaId
-                }
-                onChange={(e) => {
-                  setEmpresaId(
-                    e.target.value
-                  );
-
-                  setErro("");
-                  setSucesso("");
-                }}
-                disabled={
-                  loadingEmpresas
-                }
-              >
-                <option value="">
-                  {loadingEmpresas
-                    ? "Carregando empresas..."
-                    : "Selecione uma empresa"}
+            {empresas.map(
+              (empresa) => (
+                <option
+                  key={empresa.id}
+                  value={empresa.id}
+                >
+                  {empresa.nome_fantasia ||
+                    empresa.nome ||
+                    `Empresa ${empresa.id}`}
                 </option>
-
-                {empresas.map(
-                  (empresa) => (
-                    <option
-                      key={
-                        empresa.id
-                      }
-                      value={
-                        empresa.id
-                      }
-                    >
-                      {empresa.nome_fantasia ||
-                        empresa.nome ||
-                        `Empresa ${empresa.id}`}
-                    </option>
-                  )
-                )}
-
-              </select>
-
-            </div>
-
-            {/* ===============================================
-                TIPO
-            =============================================== */}
-
-            <div className="acessoCampo">
-
-              <label htmlFor="role">
-                Tipo de acesso
-              </label>
-
-              <select
-                id="role"
-                value={role}
-                onChange={(e) => {
-                  alterarTipoAcesso(
-                    e.target.value
-                  );
-                }}
-              >
-                <option value="rh_empresa">
-                  RH da Empresa
-                </option>
-
-                <option value="ponto_empresa">
-                  Terminal de Ponto
-                </option>
-              </select>
-
-            </div>
-
-            {/* ===============================================
-                DURAÇÃO DA SESSÃO
-            =============================================== */}
-
-            <div className="acessoCampo">
-
-              <label htmlFor="sessaoDuracao">
-                Duração da sessão
-              </label>
-
-              <select
-                id="sessaoDuracao"
-                value={
-                  sessaoDuracao
-                }
-                onChange={(e) => {
-                  setSessaoDuracao(
-                    e.target.value
-                  );
-
-                  setErro("");
-                  setSucesso("");
-                }}
-              >
-                {duracoesSessao.map(
-                  (duracao) => (
-                    <option
-                      key={
-                        duracao.value
-                      }
-                      value={
-                        duracao.value
-                      }
-                    >
-                      {duracao.label}
-                    </option>
-                  )
-                )}
-              </select>
-
-              <small>
-                {role === "rh_empresa"
-                  ? "Padrão recomendado para RH: 8 horas."
-                  : "Padrão recomendado para o terminal de ponto: 30 dias."}
-              </small>
-
-            </div>
-
-            {/* ===============================================
-                USUÁRIO
-            =============================================== */}
-
-            <div className="acessoCampo">
-
-              <label htmlFor="username">
-                Usuário
-              </label>
-
-              <input
-                id="username"
-                type="text"
-                value={
-                  username
-                }
-                onChange={(e) => {
-                  setUsername(
-                    e.target.value
-                  );
-
-                  setErro("");
-                  setSucesso("");
-                }}
-                placeholder={
-                  role === "rh_empresa"
-                    ? "Ex.: sanmarinho.rh"
-                    : "Ex.: sanmarinho.ponto"
-                }
-                autoComplete="off"
-              />
-
-            </div>
-
-            {/* ===============================================
-                SENHA
-            =============================================== */}
-
-            <div className="acessoCampo">
-
-              <label htmlFor="password">
-                Senha
-              </label>
-
-              <input
-                id="password"
-                type="password"
-                value={
-                  password
-                }
-                onChange={(e) => {
-                  setPassword(
-                    e.target.value
-                  );
-
-                  setErro("");
-                  setSucesso("");
-                }}
-                placeholder="Mínimo 6 caracteres"
-                autoComplete="new-password"
-              />
-
-            </div>
-
-            {/* ===============================================
-                RESUMO
-            =============================================== */}
-
-            {empresaSelecionada && (
-              <div className="acessoResumo">
-
-                <span>
-                  O acesso será criado para:
-                </span>
-
-                <strong>
-                  {empresaSelecionada.nome_fantasia ||
-                    empresaSelecionada.nome}
-                </strong>
-
-                <small>
-                  {role ===
-                  "rh_empresa"
-                    ? "Acesso ao painel administrativo / RH"
-                    : "Acesso somente ao terminal de ponto"}
-                </small>
-
-                <small>
-                  Sessão:{" "}
-                  {
-                    duracoesSessao.find(
-                      (item) =>
-                        item.value ===
-                        sessaoDuracao
-                    )?.label
-                  }
-                </small>
-
-              </div>
+              )
             )}
 
-            {/* ===============================================
-                BOTÃO
-            =============================================== */}
+          </select>
 
-            <button
-              type="submit"
-              className="btnCriarAcesso"
-              disabled={
-                loading ||
-                loadingEmpresas ||
-                empresas.length === 0
-              }
-            >
-              {loading
-                ? "Criando acesso..."
-                : "Criar acesso"}
-            </button>
+        </div>
 
-          </form>
+        {/* EMPRESA ATUAL */}
 
-        </section>
-
-        {/* ===================================================
-            EXPLICAÇÃO DOS ACESSOS
-        =================================================== */}
-
-        <section className="tiposAcessoCard">
-
-          <h2>
-            Tipos de acesso
-          </h2>
-
-          <p className="tiposDescricao">
-            Cada empresa pode possuir um
-            login para o RH e outro para
-            o terminal de ponto.
-          </p>
-
-          {/* ===============================================
-              RH
-          =============================================== */}
-
-          <div className="tipoAcessoItem">
-
-            <div className="tipoAcessoIcon">
-              RH
-            </div>
-
-            <div>
-              <strong>
-                RH da Empresa
-              </strong>
-
-              <p>
-                Acesso ao cadastro de
-                funcionários, relatórios,
-                ponto manual, atestados e
-                banco de horas.
-              </p>
-
-              <small>
-                Sessão padrão: 8 horas
-              </small>
-            </div>
-
-          </div>
-
-          {/* ===============================================
-              PONTO
-          =============================================== */}
-
-          <div className="tipoAcessoItem">
-
-            <div className="tipoAcessoIcon">
-              ⏱
-            </div>
-
-            <div>
-              <strong>
-                Terminal de Ponto
-              </strong>
-
-              <p>
-                Acesso destinado ao
-                computador ou dispositivo
-                usado pelos funcionários
-                para registrar o ponto.
-              </p>
-
-              <small>
-                Sessão padrão: 30 dias
-              </small>
-            </div>
-
-          </div>
-
-          {/* ===============================================
-              EMPRESAS
-          =============================================== */}
-
-          <div className="empresasDisponiveis">
+        {empresaSelecionada && (
+          <div className="acessoResumo">
 
             <span>
-              Empresas disponíveis
+              Empresa selecionada
             </span>
 
             <strong>
-              {empresas.length}
+              {empresaSelecionada.nome_fantasia ||
+                empresaSelecionada.nome}
             </strong>
 
+            <small>
+              {empresaSelecionada.ativo === false
+                ? "Empresa desativada"
+                : "Gerenciamento dos acessos de RH e Ponto"}
+            </small>
+
+          </div>
+        )}
+
+      </section>
+
+      {/* ===================================================
+          NENHUMA EMPRESA SELECIONADA
+      =================================================== */}
+
+      {!empresaId && (
+        <section className="acessoEstadoVazio">
+
+          <div className="acessoEstadoIcone">
+            🏢
           </div>
 
-        </section>
+          <h2>
+            Selecione uma empresa
+          </h2>
 
-      </div>
+          <p>
+            Os acessos de RH e do terminal
+            de ponto serão exibidos aqui.
+          </p>
+
+        </section>
+      )}
+
+      {/* ===================================================
+          CARREGANDO ACESSOS
+      =================================================== */}
+
+      {empresaId &&
+        loadingAcessos && (
+          <section className="acessoEstadoVazio">
+
+            <div className="acessoSpinner" />
+
+            <h2>
+              Carregando acessos...
+            </h2>
+
+            <p>
+              Consultando os usuários
+              cadastrados.
+            </p>
+
+          </section>
+        )}
+
+      {/* ===================================================
+          ERRO AO CONSULTAR ACESSOS
+      =================================================== */}
+
+      {empresaId &&
+        erroAcessos && (
+          <section className="acessoCard">
+
+            <div
+              className="acessoMensagem erro"
+              role="alert"
+            >
+              {erroAcessos}
+            </div>
+
+            <button
+              type="button"
+              className="btnAtualizarEmpresas"
+              onClick={() => {
+                setVersaoConsulta(
+                  (anterior) =>
+                    anterior + 1
+                );
+              }}
+            >
+              Tentar novamente
+            </button>
+
+          </section>
+        )}
+
+      {/* ===================================================
+          ACESSOS RH E PONTO
+      =================================================== */}
+
+      {empresaId &&
+        !loadingAcessos &&
+        !erroAcessos &&
+        acessosCarregados && (
+
+          <div className="acessosGrid">
+
+            {TIPOS_ACESSO.map(
+              (configuracao) => (
+
+                <CardAcesso
+                  key={
+                    `${empresaId}-${configuracao.role}`
+                  }
+                  empresaId={
+                    empresaId
+                  }
+                  configuracao={
+                    configuracao
+                  }
+                  acesso={
+                    dadosAcessos.acessos[
+                      configuracao.role
+                    ] || null
+                  }
+                  onAtualizado={
+                    atualizarAcessoNaTela
+                  }
+                />
+
+              )
+            )}
+
+          </div>
+        )}
+
+      {/* ===================================================
+          INFORMAÇÃO DE SEGURANÇA
+      =================================================== */}
+
+      {empresaId &&
+        acessosCarregados && (
+          <div className="acessoAvisoSeguranca">
+
+            <span>
+              🔒
+            </span>
+
+            <div>
+
+              <strong>
+                Segurança dos acessos
+              </strong>
+
+              <p>
+                As senhas são armazenadas
+                de forma protegida e não
+                podem ser recuperadas.
+                Para alterar uma senha,
+                informe uma nova no campo
+                correspondente.
+              </p>
+
+            </div>
+
+          </div>
+        )}
 
     </div>
   );

@@ -1462,6 +1462,19 @@ def obter_embeddings(
 def recognize(
     data: FaceRecognize
 ):
+    # A rota web continua usando a estratégia original.
+    return reconhecer_rosto(data, obter_embeddings)
+
+
+# ==========================================================
+# RECONHECIMENTO COMPARTILHADO
+#
+# Nuvem: obter_embeddings (RAM / PostgreSQL / SQLite).
+# Terminal: carregar_embeddings_sqlite (somente SQLite),
+# chamado por uma rota local separada e autorizada.
+# ==========================================================
+
+def reconhecer_rosto(data: FaceRecognize, carregar_cache):
 
     inicio_total = time.perf_counter()
 
@@ -1615,7 +1628,7 @@ def recognize(
         inicio = time.perf_counter()
 
 
-        dados = obter_embeddings(
+        dados = carregar_cache(
             empresa_id
         )
 
