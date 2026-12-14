@@ -1,125 +1,6 @@
 const pool = require("../database/pool");
 
 /* =========================================================
-   GARANTIR COLUNAS DE IMAGENS NO BANCO
-
-   As imagens serão armazenadas diretamente no PostgreSQL.
-
-   BYTEA:
-   guarda os bytes da imagem.
-
-   MIMETYPE:
-   guarda o tipo:
-   image/png
-   image/jpeg
-   image/webp
-========================================================= */
-
-async function garantirColunasImagens() {
-  /* =======================================================
-     GARANTIR TABELA EMPRESAS
-  ======================================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresas (
-      id BIGSERIAL PRIMARY KEY,
-
-      nome VARCHAR(150)
-      NOT NULL,
-
-      nome_fantasia VARCHAR(150),
-
-      cor_primaria VARCHAR(30)
-      DEFAULT '#0d6efd',
-
-      cor_secundaria VARCHAR(30)
-      DEFAULT '#084298',
-
-      logo_arquivo TEXT,
-
-      fundo_arquivo TEXT,
-
-      logo_dados BYTEA,
-
-      logo_mimetype VARCHAR(100),
-
-      fundo_dados BYTEA,
-
-      fundo_mimetype VARCHAR(100),
-
-      ativo BOOLEAN
-      NOT NULL
-      DEFAULT true,
-
-      created_at TIMESTAMP
-      NOT NULL
-      DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-      NOT NULL
-      DEFAULT NOW()
-    );
-  `);
-
-  /* =======================================================
-     GARANTIR COLUNAS NOVAS
-
-     IMPORTANTE:
-
-     Se a tabela empresas já existir, CREATE TABLE IF NOT
-     EXISTS não adiciona novas colunas.
-
-     Por isso utilizamos ALTER TABLE.
-  ======================================================= */
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS logo_dados BYTEA;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS logo_mimetype VARCHAR(100);
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS fundo_dados BYTEA;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS fundo_mimetype VARCHAR(100);
-  `);
-
-  /* =======================================================
-     MANTER COLUNAS ANTIGAS
-
-     Mantemos essas colunas por compatibilidade com partes
-     antigas do sistema.
-
-     Elas não serão mais utilizadas para armazenar a imagem.
-  ======================================================= */
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS logo_arquivo TEXT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS fundo_arquivo TEXT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP
-    NOT NULL DEFAULT NOW();
-  `);
-}
-
-
-/* =========================================================
    VALIDAR ID DA EMPRESA
 ========================================================= */
 
@@ -311,11 +192,6 @@ async function uploadLogoEmpresa(
   res
 ) {
   try {
-    /* =====================================================
-       GARANTIR ESTRUTURA DO BANCO
-    ===================================================== */
-
-    await garantirColunasImagens();
 
     /* =====================================================
        EMPRESA
@@ -542,11 +418,6 @@ async function uploadFundoEmpresa(
   res
 ) {
   try {
-    /* =====================================================
-       GARANTIR ESTRUTURA
-    ===================================================== */
-
-    await garantirColunasImagens();
 
     /* =====================================================
        EMPRESA
@@ -946,7 +817,6 @@ async function visualizarLogoEmpresa(
   res
 ) {
   try {
-    await garantirColunasImagens();
 
     const empresaId =
       validarEmpresaId(
@@ -1027,7 +897,6 @@ async function visualizarFundoEmpresa(
   res
 ) {
   try {
-    await garantirColunasImagens();
 
     const empresaId =
       validarEmpresaId(
@@ -1099,7 +968,6 @@ async function visualizarFundoEmpresa(
 ========================================================= */
 
 module.exports = {
-  garantirColunasImagens,
 
   uploadLogoEmpresa,
 

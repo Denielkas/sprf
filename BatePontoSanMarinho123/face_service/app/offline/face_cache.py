@@ -18,17 +18,15 @@ BASE_DIR = os.path.dirname(
         )
     )
 )
-
-DATA_DIR = os.path.join(
-    BASE_DIR,
-    "data"
+DATA_DIR = os.path.abspath(
+    os.getenv("DEK_FACE_CACHE_DIR")
+    or os.path.join(BASE_DIR, "data")
 )
 
 DB_PATH = os.path.join(
     DATA_DIR,
     "faces_offline.db"
 )
-
 
 # =========================================================
 # GARANTIR PASTA

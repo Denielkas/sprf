@@ -9,7 +9,6 @@ from app.utils_face import (
 
 from app.database import (
     get_db,
-    garantir_tabela_face,
 )
 
 from app.offline.face_cache import (
@@ -211,11 +210,6 @@ def limpar_cache_faces(
 # ==========================================================
 # DIAGNÓSTICO DOS ROSTOS DO POSTGRESQL
 # ==========================================================
-
-def diagnosticar_faces(
-    cur,
-    empresa_id
-):
 
     try:
 
@@ -944,30 +938,12 @@ def carregar_embeddings_postgresql(
     try:
 
         # ==================================================
-        # GARANTIR ESTRUTURA
-        # ==================================================
-
-        garantir_tabela_face()
-
-
-        # ==================================================
         # CONECTAR
         # ==================================================
 
         conn = get_db()
 
         cur = conn.cursor()
-
-
-        # ==================================================
-        # DIAGNÓSTICO
-        # ==================================================
-
-        diagnosticar_faces(
-            cur,
-            empresa_id
-        )
-
 
         # ==================================================
         # BUSCAR SOMENTE EMPRESA ATUAL

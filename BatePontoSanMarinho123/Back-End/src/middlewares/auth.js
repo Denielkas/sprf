@@ -1,5 +1,11 @@
 const jwt = require("jsonwebtoken");
 
+const pool = require("../database/pool");
+
+const {
+  gerarVersaoSessao,
+} = require("../services/session.service");
+
 /* =========================================================
    ROLES DO SISTEMA
 ========================================================= */
@@ -18,16 +24,12 @@ const ROLES = {
    req.user
 ========================================================= */
 
-function auth(req, res, next) {
+async function auth(req, res, next) {
   const header = req.headers.authorization || "";
 
   const token = header.startsWith("Bearer ")
     ? header.slice(7).trim()
     : null;
-
-  /* =======================================================
-     TOKEN NÃO INFORMADO
-  ======================================================= */
 
   if (!token) {
     return res.status(401).json({
@@ -35,145 +37,127 @@ function auth(req, res, next) {
     });
   }
 
-  /* =======================================================
-     JWT_SECRET
-  ======================================================= */
-
   if (!process.env.JWT_SECRET) {
-    console.error("JWT_SECRET não configurado.");
-
     return res.status(500).json({
       error: "Configuração de autenticação inválida.",
     });
   }
 
-  try {
-    /* =====================================================
-       VERIFICAR TOKEN
-    ===================================================== */
+  let payload;
 
-    const payload = jwt.verify(
+  try {
+    payload = jwt.verify(
       token,
-      process.env.JWT_SECRET
+      process.env.JWT_SECRET,
+      {
+        algorithms: ["HS256"],
+      }
+    );
+  } catch (err) {
+    return res.status(401).json({
+      error:
+        err.name === "TokenExpiredError"
+          ? "Sessão expirada. Faça login novamente."
+          : "Token inválido.",
+    });
+  }
+
+  const usuarioId = Number(payload?.sub);
+
+  if (
+    !Number.isSafeInteger(usuarioId) ||
+    usuarioId <= 0 ||
+    !Number.isFinite(payload?.exp) ||
+    !Object.values(ROLES).includes(payload?.role) ||
+    typeof payload?.sessao_versao !== "string"
+  ) {
+    return res.status(401).json({
+      error: "Sessão inválida. Faça login novamente.",
+    });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `
+      SELECT
+        a.id,
+        a.username,
+        a.password_hash,
+        a.role,
+        a.empresa_id,
+        a.sessao_duracao,
+        a.ativo,
+        e.ativo AS empresa_ativa
+
+      FROM admins a
+
+      LEFT JOIN empresas e
+        ON e.id = a.empresa_id
+
+      WHERE a.id = $1
+
+      LIMIT 1
+      `,
+      [usuarioId]
     );
 
-    console.log("========================================");
-    console.log("🔐 JWT DECODIFICADO:");
-    console.log(payload);
-    console.log("========================================");
+    const admin = rows[0];
 
-    /* =====================================================
-       VALIDAR PAYLOAD
-    ===================================================== */
-
-    if (!payload.sub || !payload.role) {
+    if (!admin || admin.ativo !== true) {
       return res.status(401).json({
-        error: "Token inválido.",
+        error: "Acesso desativado ou inexistente.",
       });
     }
 
-    /* =====================================================
-       VALIDAR ROLE
-    ===================================================== */
-
-    const rolesPermitidas = [
-      ROLES.SUPER_ADMIN,
-      ROLES.RH_EMPRESA,
-      ROLES.PONTO_EMPRESA,
-    ];
-
-    if (!rolesPermitidas.includes(payload.role)) {
-      return res.status(403).json({
-        error: "Tipo de usuário não autorizado.",
-      });
-    }
-
-    /* =====================================================
-       EMPRESA ID
-    ===================================================== */
-
-    let empresaId = null;
+    const empresaId =
+      admin.role === ROLES.SUPER_ADMIN
+        ? null
+        : Number(admin.empresa_id);
 
     if (
-      payload.empresa_id !== undefined &&
-      payload.empresa_id !== null &&
-      payload.empresa_id !== ""
+      admin.role !== ROLES.SUPER_ADMIN &&
+      (
+        !Number.isSafeInteger(empresaId) ||
+        empresaId <= 0 ||
+        admin.empresa_ativa !== true
+      )
     ) {
-      const convertido = Number(payload.empresa_id);
-
-      if (
-        Number.isInteger(convertido) &&
-        convertido > 0
-      ) {
-        empresaId = convertido;
-      }
-    }
-
-    /* =====================================================
-       RH E PONTO PRECISAM OBRIGATORIAMENTE DE EMPRESA
-    ===================================================== */
-
-    if (
-      payload.role !== ROLES.SUPER_ADMIN &&
-      !empresaId
-    ) {
-      console.error(
-        "❌ Usuário sem empresa_id:",
-        payload
-      );
-
       return res.status(403).json({
-        error:
-          "Usuário não vinculado a uma empresa.",
+        error: "Empresa indisponível ou desativada.",
       });
     }
 
-    /* =====================================================
-       DADOS DO USUÁRIO
-    ===================================================== */
+    if (
+      payload.role !== admin.role ||
+      payload.sessao_versao !== gerarVersaoSessao(admin) ||
+      (
+        empresaId === null
+          ? payload.empresa_id !== null
+          : Number(payload.empresa_id) !== empresaId
+      )
+    ) {
+      return res.status(401).json({
+        error: "Acesso atualizado. Faça login novamente.",
+      });
+    }
 
     req.user = {
-      id: Number(payload.sub),
-
-      username:
-        payload.username || null,
-
-      role:
-        payload.role,
-
-      empresa_id:
-        empresaId,
+      id: usuarioId,
+      username: admin.username,
+      role: admin.role,
+      empresa_id: empresaId,
     };
-
-    console.log("👤 REQ.USER:");
-    console.log(req.user);
 
     return next();
 
   } catch (err) {
     console.error(
-      "❌ ERRO AO VALIDAR TOKEN:",
-      err.message
+      "Falha ao consultar autenticação:",
+      err.code || err.name
     );
 
-    /* =====================================================
-       TOKEN EXPIRADO
-    ===================================================== */
-
-    if (err.name === "TokenExpiredError") {
-      return res.status(401).json({
-        error:
-          "Sessão expirada. Faça login novamente.",
-      });
-    }
-
-    /* =====================================================
-       TOKEN INVÁLIDO
-    ===================================================== */
-
-    return res.status(401).json({
-      error:
-        "Token inválido ou expirado.",
+    return res.status(503).json({
+      error: "Serviço de autenticação indisponível.",
     });
   }
 }

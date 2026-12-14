@@ -11,6 +11,11 @@ const ctrl = require(
 
 const router = Router();
 
+router.use((req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
+
 
 /* =========================================================
    ROTAS DE FUNCIONÁRIOS

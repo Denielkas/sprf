@@ -4,7 +4,6 @@ const router = express.Router();
 
 const {
   login,
-  criarPrimeiroSuperAdmin,
   criarAdminEmpresa,
   buscarAcessosEmpresa,
   atualizarAcessoEmpresa,
@@ -30,20 +29,6 @@ router.post(
   "/login",
   login
 );
-
-/* =========================================================
-   CRIAR PRIMEIRO SUPER ADMIN
-
-   POST /api/auth/primeiro-super-admin
-
-   Esta rota somente consegue criar o primeiro Super Admin.
-========================================================= */
-
-router.post(
-  "/primeiro-super-admin",
-  criarPrimeiroSuperAdmin
-);
-
 /* =========================================================
    SUPER ADMIN CRIA ACESSO DE EMPRESA
 

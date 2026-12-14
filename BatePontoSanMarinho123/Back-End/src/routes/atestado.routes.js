@@ -21,13 +21,10 @@ const router = express.Router();
    PASTA DE UPLOADS
 ========================================================= */
 
-const PASTA_UPLOADS =
+const PASTA_UPLOADS = path.resolve(
   process.env.UPLOADS_DIR ||
-  path.join(
-    __dirname,
-    "../../uploads"
-  );
-
+  path.join(__dirname, "../../uploads")
+);
 
 if (
   !fs.existsSync(

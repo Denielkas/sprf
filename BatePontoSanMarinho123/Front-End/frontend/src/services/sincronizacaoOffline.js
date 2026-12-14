@@ -178,82 +178,92 @@ function identificarErro(error) {
    aos UUIDs enviados neste lote.
 ========================================================= */
 
-function validarResposta(
-  data,
-  lote,
-  empresaId
-) {
-
+function validarResposta(data, lote, empresaId) {
   if (
     data?.ok !== true ||
-
-    Number(data?.empresa_id) !== empresaId ||
-
-    !Array.isArray(data?.resultados)
+    Number(data.empresa_id) !== empresaId ||
+    !Array.isArray(data.resultados)
   ) {
-
     throw new Error(
       "Resposta de sincronização inválida."
     );
   }
 
-
-  const uuidsEnviados = new Set(
-
-    lote.map(
-      ponto => ponto.offline_uuid
-    )
-
+  const pontosEnviados = new Map(
+    lote.map(ponto => [
+      ponto.offline_uuid,
+      ponto,
+    ])
   );
 
-
-  const uuidsRecebidos =
-    new Set();
-
+  const uuidsRecebidos = new Set();
 
   const statusPermitidos = new Set([
-
     "sincronizado",
-
     "ja_sincronizado",
-
     "rejeitado",
-
     "erro",
-
   ]);
 
-
   for (const resultado of data.resultados) {
+    const uuid = resultado?.offline_uuid;
 
-    const uuid =
-      resultado?.offline_uuid;
-
+    const pontoOriginal =
+      pontosEnviados.get(uuid);
 
     if (
-      !uuidsEnviados.has(uuid) ||
-
+      !pontoOriginal ||
       uuidsRecebidos.has(uuid) ||
-
-      !statusPermitidos.has(
-        resultado.status
-      )
+      !statusPermitidos.has(resultado.status)
     ) {
-
       throw new Error(
         "O servidor retornou uma confirmação inválida."
       );
     }
 
+    const confirmado =
+      resultado.status === "sincronizado" ||
+      resultado.status === "ja_sincronizado";
+
+    if (confirmado) {
+      const pontoId = Number(resultado.ponto_id);
+
+      if (
+        !Number.isSafeInteger(pontoId) ||
+        pontoId <= 0
+      ) {
+        throw new Error(
+          "Confirmação sem identificação válida do ponto."
+        );
+      }
+
+      if (
+        resultado.funcionario_id != null &&
+        Number(resultado.funcionario_id) !==
+          Number(pontoOriginal.funcionario_id)
+      ) {
+        throw new Error(
+          "Funcionário da confirmação inválido."
+        );
+      }
+
+      if (
+        resultado.tipo != null &&
+        resultado.tipo !== pontoOriginal.tipo
+      ) {
+        throw new Error(
+          "Tipo de batida da confirmação inválido."
+        );
+      }
+    }
+
     uuidsRecebidos.add(uuid);
   }
 
-
   if (
     uuidsRecebidos.size !==
-    uuidsEnviados.size
+    pontosEnviados.size
   ) {
-
     throw new Error(
       "O servidor não confirmou todos os registros enviados."
     );

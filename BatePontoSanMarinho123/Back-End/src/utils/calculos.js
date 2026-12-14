@@ -1,33 +1,75 @@
 function horaParaMin(h) {
-  if (!h || typeof h !== "string") return null;
-  const [hh, mm] = h.split(":").map(Number);
-  if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  if (typeof h !== "string") return null;
+
+  const texto = h.trim();
+
+  if (
+    !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(texto)
+  ) {
+    return null;
+  }
+
+  const [hh, mm] = texto.split(":").map(Number);
+
   return hh * 60 + mm;
 }
 
 function minFromDateLocal(d) {
-  if (!d || !(d instanceof Date) || isNaN(d.getTime())) return null;
+  if (
+    !(d instanceof Date) ||
+    !Number.isFinite(d.getTime())
+  ) {
+    return null;
+  }
+
   return d.getHours() * 60 + d.getMinutes();
 }
 
+/* =========================================
+   MINUTOS CONSIDERANDO A DATA REAL
+========================================= */
+
+function minutoReal(d) {
+  if (
+    !(d instanceof Date) ||
+    !Number.isFinite(d.getTime())
+  ) {
+    return null;
+  }
+
+  return Math.floor(d.getTime() / 60000);
+}
+
 function diffMinutos(inicio, fim) {
-  if (inicio === null || fim === null) return 0;
+  if (
+    !Number.isFinite(inicio) ||
+    !Number.isFinite(fim)
+  ) {
+    return 0;
+  }
+
   let diff = fim - inicio;
+
   if (diff < 0) diff += 1440;
+
   return diff;
 }
 
 function formatarSaldo(minutos) {
-  const total = Number(minutos) || 0;
+  const valor = Number(minutos);
+
+  const total = Number.isFinite(valor)
+    ? Math.trunc(valor)
+    : 0;
+
   const sinal = total < 0 ? "-" : "+";
-  const absMin = Math.abs(total);
-  const h = Math.floor(absMin / 60);
-  const m = absMin % 60;
-  return `${sinal}${h}h ${m}m`;
+  const abs = Math.abs(total);
+
+  return `${sinal}${Math.floor(abs / 60)}h ${abs % 60}m`;
 }
 
 function formatarHora(d) {
-  return d instanceof Date
+  return minutoReal(d) !== null
     ? d.toLocaleTimeString("pt-BR", {
         hour: "2-digit",
         minute: "2-digit",
@@ -35,25 +77,39 @@ function formatarHora(d) {
     : "--:--";
 }
 
+/* =========================================
+   CARGA HORÁRIA PREVISTA
+========================================= */
+
 function calcularCargaHorariaRegra(regras = {}) {
-  const rEntrada = horaParaMin(regras.entrada);
-  const rIntInicio = horaParaMin(regras.intervalo_in);
-  const rIntFim = horaParaMin(regras.intervalo_fi);
-  const rSaida = horaParaMin(regras.saida);
+  const entrada = horaParaMin(regras.entrada);
+  const inicio = horaParaMin(regras.intervalo_in);
+  const fim = horaParaMin(regras.intervalo_fi);
+  const saida = horaParaMin(regras.saida);
 
   if (
-    rEntrada === null ||
-    rIntInicio === null ||
-    rIntFim === null ||
-    rSaida === null
+    [entrada, inicio, fim, saida]
+      .some(v => v === null)
   ) {
     return 0;
   }
 
-  return diffMinutos(rEntrada, rIntInicio) + diffMinutos(rIntFim, rSaida);
+  return (
+    diffMinutos(entrada, inicio) +
+    diffMinutos(fim, saida)
+  );
 }
 
-function calcularDia({ pontos, regras, ehLinhaExtra = false, falta = false }) {
+/* =========================================
+   CALCULAR JORNADA
+========================================= */
+
+function calcularDia({
+  pontos,
+  regras,
+  ehLinhaExtra = false,
+  falta = false,
+}) {
   const {
     entrada,
     intervalo_inicio,
@@ -62,7 +118,12 @@ function calcularDia({ pontos, regras, ehLinhaExtra = false, falta = false }) {
     intervalosExtras = [],
   } = pontos || {};
 
-  const cargaPrevista = calcularCargaHorariaRegra(regras);
+  const cargaPrevista =
+    calcularCargaHorariaRegra(regras);
+
+  /* =====================================
+     FALTA
+  ===================================== */
 
   if (falta) {
     return {
@@ -75,58 +136,148 @@ function calcularDia({ pontos, regras, ehLinhaExtra = false, falta = false }) {
     };
   }
 
-  const mEntrada = minFromDateLocal(entrada);
-  const mIntInicio = minFromDateLocal(intervalo_inicio);
-  const mIntFim = minFromDateLocal(intervalo_fim);
-  const mSaida = minFromDateLocal(saida);
+  /* =====================================
+     HORÁRIOS REAIS
+  ===================================== */
+
+  const e = minutoReal(entrada);
+  const i = minutoReal(intervalo_inicio);
+  const r = minutoReal(intervalo_fim);
+  const s = minutoReal(saida);
+
+  const periodos = [];
+
+  function adicionarPeriodo(inicio, fim) {
+    if (
+      inicio !== null &&
+      fim !== null &&
+      fim >= inicio
+    ) {
+      periodos.push([inicio, fim]);
+    }
+  }
+
+  /* =====================================
+     PERÍODOS TRABALHADOS
+  ===================================== */
+
+  if (e !== null) {
+    if (
+      i !== null &&
+      i >= e &&
+      (s === null || i <= s)
+    ) {
+      adicionarPeriodo(e, i);
+
+      if (r !== null && r >= i) {
+        adicionarPeriodo(r, s);
+      }
+
+    } else if (i === null && r === null) {
+      adicionarPeriodo(e, s);
+    }
+  }
+
+  /* =====================================
+     ORGANIZAR INTERVALOS EXTRAS
+  ===================================== */
+
+  const extras = [];
+
+  for (
+    const extra of Array.isArray(intervalosExtras)
+      ? intervalosExtras
+      : []
+  ) {
+    const ini = minutoReal(extra?.inicio);
+    const fim = minutoReal(extra?.fim);
+
+    if (
+      ini !== null &&
+      fim !== null &&
+      fim > ini
+    ) {
+      extras.push([ini, fim]);
+    }
+  }
+
+  extras.sort((a, b) => a[0] - b[0]);
+
+  /* =====================================
+     UNIFICAR INTERVALOS SOBREPOSTOS
+  ===================================== */
+
+  const unidos = [];
+
+  for (const [ini, fim] of extras) {
+    const ultimo =
+      unidos[unidos.length - 1];
+
+    if (ultimo && ini <= ultimo[1]) {
+      ultimo[1] = Math.max(
+        ultimo[1],
+        fim
+      );
+
+    } else {
+      unidos.push([ini, fim]);
+    }
+  }
+
+  /* =====================================
+     CALCULAR TEMPO TRABALHADO
+
+     Desconta apenas os intervalos que
+     estão dentro dos períodos trabalhados.
+  ===================================== */
 
   let trabalhado = 0;
 
-  if (mEntrada !== null) {
-    if (mIntInicio !== null) {
-      trabalhado += diffMinutos(mEntrada, mIntInicio);
+  for (const [ini, fim] of periodos) {
+    trabalhado += fim - ini;
 
-      if (mIntFim !== null && mSaida !== null) {
-        trabalhado += diffMinutos(mIntFim, mSaida);
-      }
-    } else if (mSaida !== null) {
-      trabalhado = diffMinutos(mEntrada, mSaida);
+    for (const [a, b] of unidos) {
+      trabalhado -= Math.max(
+        0,
+
+        Math.min(fim, b) -
+        Math.max(ini, a)
+      );
     }
   }
 
-  if (!ehLinhaExtra && Array.isArray(intervalosExtras)) {
-    for (const extra of intervalosExtras) {
-      const ini = minFromDateLocal(extra?.inicio);
-      const fim = minFromDateLocal(extra?.fim);
+  trabalhado = Math.max(0, trabalhado);
 
-      if (ini !== null && fim !== null) {
-        trabalhado -= diffMinutos(ini, fim);
-      }
-    }
+  /* =====================================
+     CALCULAR SALDO DO DIA
+  ===================================== */
 
-    if (trabalhado < 0) trabalhado = 0;
-  }
+  const saldoDia = ehLinhaExtra
+    ? trabalhado
+    : trabalhado > 0
+      ? trabalhado - cargaPrevista
+      : 0;
 
-  let saldoDia = 0;
-
-  if (ehLinhaExtra) {
-    const temEntradaSaidaExtra = mEntrada !== null || mSaida !== null;
-    saldoDia = temEntradaSaidaExtra ? trabalhado : 0;
-  } else {
-    if (trabalhado > 0) {
-      saldoDia = trabalhado - cargaPrevista;
-    }
-  }
+  /* =====================================
+     RETORNAR RESULTADO
+  ===================================== */
 
   return {
     entrada: formatarHora(entrada),
-    intervalo_inicio: formatarHora(intervalo_inicio),
-    intervalo_fim: formatarHora(intervalo_fim),
+
+    intervalo_inicio:
+      formatarHora(intervalo_inicio),
+
+    intervalo_fim:
+      formatarHora(intervalo_fim),
+
     saida: formatarHora(saida),
+
     total_horas:
       trabalhado > 0
         ? `${Math.floor(trabalhado / 60)}h ${trabalhado % 60}m`
         : "--",
+
     saldo_bruto: saldoDia,
   };
 }

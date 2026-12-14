@@ -4,820 +4,56 @@ const fs = require("fs");
 const path = require("path");
 
 /* =========================================
-   GARANTIR TABELA FUNÇÕES
-========================================= */
-
-async function garantirTabelaFuncoes() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcoes (
-      id BIGSERIAL PRIMARY KEY,
-      nome VARCHAR(150) NOT NULL UNIQUE,
-      created_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-}
-
-/* =========================================
-   GARANTIR TABELA EMPRESA CNPJS
-========================================= */
-
-async function garantirTabelaEmpresaCnpjs() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresa_cnpjs (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT NOT NULL
-        REFERENCES empresas(id)
-        ON DELETE CASCADE,
-
-      cnpj VARCHAR(14) NOT NULL,
-
-      nome_exibicao VARCHAR(200),
-
-      principal BOOLEAN NOT NULL DEFAULT false,
-
-      ativo BOOLEAN NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP DEFAULT NOW(),
-
-      updated_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-
-  /*
-   * IMPORTANTE:
-   * Se a tabela já existia antes,
-   * CREATE TABLE IF NOT EXISTS não cria
-   * as novas colunas.
-   */
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS nome_exibicao VARCHAR(200);
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS principal BOOLEAN NOT NULL DEFAULT false;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS ativo BOOLEAN NOT NULL DEFAULT true;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-      uq_empresa_cnpjs_empresa_cnpj
-
-    ON empresa_cnpjs (
-      empresa_id,
-      cnpj
-    );
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_empresa_cnpjs_empresa_id
-
-    ON empresa_cnpjs (
-      empresa_id
-    );
-  `);
-}
-
-/* =========================================
-   GARANTIR TABELA FUNCIONÁRIOS
-========================================= */
-
-async function garantirTabelaFuncionarios() {
-  await garantirTabelaFuncoes();
-
-  /* =========================================
-     TABELA EMPRESAS
-  ========================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresas (
-      id BIGSERIAL PRIMARY KEY,
-      nome VARCHAR(200) NOT NULL,
-      nome_fantasia VARCHAR(200),
-      cnpj VARCHAR(14) UNIQUE,
-      ativo BOOLEAN NOT NULL DEFAULT true,
-      created_at TIMESTAMP DEFAULT NOW(),
-      updated_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-
-  await garantirTabelaEmpresaCnpjs();
-
-  /* =========================================
-     TABELA FUNCIONÁRIOS
-  ========================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcionarios (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT,
-
-      numero_empresa BIGINT,
-
-      nome VARCHAR(150) NOT NULL,
-
-      cpf VARCHAR(20) NOT NULL,
-
-      funcao VARCHAR(100),
-
-      funcao_id BIGINT
-        REFERENCES funcoes(id)
-        ON DELETE SET NULL,
-
-      email VARCHAR(150),
-
-      telefone VARCHAR(50),
-
-      chegada VARCHAR(10),
-
-      intervalo_inicio VARCHAR(10),
-
-      intervalo_fim VARCHAR(10),
-
-      saida VARCHAR(10),
-
-      ativo BOOLEAN NOT NULL DEFAULT true,
-
-      data_inativacao DATE,
-
-      motivo_inativacao TEXT,
-
-      data_admissao DATE,
-
-      cnpj_empresa VARCHAR(30),
-
-      created_at TIMESTAMP DEFAULT NOW(),
-
-      updated_at TIMESTAMP DEFAULT NOW(),
-
-      inativado_em TIMESTAMP
-    );
-  `);
-
-  /* =========================================
-     GARANTIR COLUNAS
-  ========================================= */
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS empresa_id BIGINT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS numero_empresa BIGINT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS funcao VARCHAR(100);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS funcao_id BIGINT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS email VARCHAR(150);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS telefone VARCHAR(50);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS chegada VARCHAR(10);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS intervalo_inicio VARCHAR(10);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS intervalo_fim VARCHAR(10);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS saida VARCHAR(10);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS ativo BOOLEAN NOT NULL DEFAULT true;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS data_inativacao DATE;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS motivo_inativacao TEXT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS data_admissao DATE;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS cnpj_empresa VARCHAR(30);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS inativado_em TIMESTAMP;
-  `);
-
-  /* =========================================
-     REMOVER UNIQUE ANTIGO DO CPF
-  ========================================= */
-
-  await pool.query(`
-    DO $$
-    DECLARE
-      constraint_name TEXT;
-    BEGIN
-
-      FOR constraint_name IN
-
-        SELECT con.conname
-
-        FROM pg_constraint con
-
-        JOIN pg_class rel
-          ON rel.oid = con.conrelid
-
-        WHERE rel.relname = 'funcionarios'
-          AND con.contype = 'u'
-          AND pg_get_constraintdef(con.oid)
-              = 'UNIQUE (cpf)'
-
-      LOOP
-
-        EXECUTE format(
-          'ALTER TABLE funcionarios DROP CONSTRAINT %I',
-          constraint_name
-        );
-
-      END LOOP;
-
-    END $$;
-  `);
-
-  /* =========================================
-     REMOVER ÍNDICES UNIQUE ANTIGOS DO CPF
-  ========================================= */
-
-  const indicesCpf = await pool.query(`
-    SELECT
-      indexname,
-      indexdef
-
-    FROM pg_indexes
-
-    WHERE tablename = 'funcionarios'
-      AND indexdef ILIKE '%UNIQUE%'
-      AND indexdef ILIKE '%(cpf)%';
-  `);
-
-  for (const indice of indicesCpf.rows) {
-    if (
-      indice.indexname !==
-      "uq_funcionarios_empresa_cpf"
-    ) {
-      try {
-        await pool.query(
-          `DROP INDEX IF EXISTS "${indice.indexname}";`
-        );
-      } catch (erroIndice) {
-        console.log(
-          "Não foi possível remover índice antigo:",
-          indice.indexname
-        );
-      }
-    }
-  }
-
-  /* =========================================
-     CPF ÚNICO POR EMPRESA
-  ========================================= */
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-      uq_funcionarios_empresa_cpf
-
-    ON funcionarios (
-      empresa_id,
-      cpf
-    )
-
-    WHERE empresa_id IS NOT NULL;
-  `);
-
-  /* =========================================
-     NUMERAR FUNCIONÁRIOS ANTIGOS
-  ========================================= */
-
-  await pool.query(`
-    WITH numerados AS (
-      SELECT
-        id,
-
-        ROW_NUMBER() OVER (
-          PARTITION BY empresa_id
-          ORDER BY id ASC
-        ) AS numero
-
-      FROM funcionarios
-
-      WHERE empresa_id IS NOT NULL
-    )
-
-    UPDATE funcionarios f
-
-    SET numero_empresa =
-      numerados.numero
-
-    FROM numerados
-
-    WHERE f.id = numerados.id
-      AND f.numero_empresa IS NULL;
-  `);
-
-  /* =========================================
-     NÚMERO ÚNICO POR EMPRESA
-  ========================================= */
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-      uq_funcionarios_empresa_numero
-
-    ON funcionarios (
-      empresa_id,
-      numero_empresa
-    )
-
-    WHERE
-      empresa_id IS NOT NULL
-      AND numero_empresa IS NOT NULL;
-  `);
-
-  /* =========================================
-     FOREIGN KEY EMPRESA
-  ========================================= */
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname =
-          'funcionarios_empresa_id_fkey'
-      ) THEN
-
-        ALTER TABLE funcionarios
-
-        ADD CONSTRAINT
-          funcionarios_empresa_id_fkey
-
-        FOREIGN KEY (empresa_id)
-
-        REFERENCES empresas(id)
-
-        ON DELETE RESTRICT;
-
-      END IF;
-
-    END $$;
-  `);
-
-  /* =========================================
-     FOREIGN KEY FUNÇÃO
-  ========================================= */
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname =
-          'funcionarios_funcao_id_fkey'
-      ) THEN
-
-        ALTER TABLE funcionarios
-
-        ADD CONSTRAINT
-          funcionarios_funcao_id_fkey
-
-        FOREIGN KEY (funcao_id)
-
-        REFERENCES funcoes(id)
-
-        ON DELETE SET NULL;
-
-      END IF;
-
-    END $$;
-  `);
-
-  /* =========================================
-     ÍNDICES
-  ========================================= */
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_funcionarios_empresa_id
-
-    ON funcionarios(empresa_id);
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_funcionarios_funcao_id
-
-    ON funcionarios(funcao_id);
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_funcionarios_numero_empresa
-
-    ON funcionarios(numero_empresa);
-  `);
-}
-
-/* =========================================
-   GARANTIR FACE EMBEDDINGS
-   VÁRIAS FOTOS POR FUNCIONÁRIO
-========================================= */
-
-async function garantirTabelaFaceEmbeddings() {
-
-  /* =========================================
-     CRIAR TABELA NOVA
-  ========================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS face_embeddings (
-
-      id BIGSERIAL PRIMARY KEY,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      embedding FLOAT8[],
-
-      foto BYTEA,
-
-      foto_mime VARCHAR(100),
-
-      foto_path TEXT,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-
-  /* =========================================
-     GARANTIR COLUNAS
-  ========================================= */
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    id BIGSERIAL;
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    funcionario_id BIGINT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    embedding FLOAT8[];
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    foto BYTEA;
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    foto_mime VARCHAR(100);
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    foto_path TEXT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    created_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE face_embeddings
-    ADD COLUMN IF NOT EXISTS
-    updated_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-
-  /* =========================================
-     REMOVER PRIMARY KEY ANTIGA
-     DE funcionario_id
-
-     Se o database.py já fez isso,
-     simplesmente não encontrará nada.
-  ========================================= */
-
-  const pkResult = await pool.query(`
-    SELECT
-      tc.constraint_name,
-      kcu.column_name
-
-    FROM information_schema.table_constraints tc
-
-    JOIN information_schema.key_column_usage kcu
-      ON tc.constraint_name =
-         kcu.constraint_name
-     AND tc.table_schema =
-         kcu.table_schema
-
-    WHERE
-      tc.table_schema = 'public'
-      AND tc.table_name =
-          'face_embeddings'
-      AND tc.constraint_type =
-          'PRIMARY KEY';
-  `);
-
-
-  for (const pk of pkResult.rows) {
-
-    if (
-      pk.column_name ===
-      "funcionario_id"
-    ) {
-
-      await pool.query(`
-        ALTER TABLE face_embeddings
-        DROP CONSTRAINT IF EXISTS
-        "${pk.constraint_name}";
-      `);
-    }
-  }
-
-
-  /* =========================================
-     GARANTIR ID NOS REGISTROS ANTIGOS
-  ========================================= */
-
-  const sequenceResult =
-    await pool.query(`
-      SELECT
-        pg_get_serial_sequence(
-          'face_embeddings',
-          'id'
-        ) AS sequence_name;
-    `);
-
-
-  const sequenceName =
-    sequenceResult.rows[0]
-      ?.sequence_name;
-
-
-  if (sequenceName) {
-
-    await pool.query(
-      `
-      UPDATE face_embeddings
-
-      SET id =
-        nextval($1::regclass)
-
-      WHERE id IS NULL;
-      `,
-      [sequenceName]
-    );
-  }
-
-
-  /* =========================================
-     GARANTIR PRIMARY KEY EM ID
-  ========================================= */
-
-  const pkIdResult =
-    await pool.query(`
-      SELECT EXISTS (
-
-        SELECT 1
-
-        FROM information_schema.table_constraints tc
-
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name =
-             kcu.constraint_name
-         AND tc.table_schema =
-             kcu.table_schema
-
-        WHERE
-          tc.table_schema = 'public'
-
-          AND tc.table_name =
-              'face_embeddings'
-
-          AND tc.constraint_type =
-              'PRIMARY KEY'
-
-          AND kcu.column_name =
-              'id'
-      ) AS existe;
-    `);
-
-
-  if (
-    !pkIdResult.rows[0].existe
-  ) {
-
-    await pool.query(`
-      ALTER TABLE face_embeddings
-
-      ADD CONSTRAINT
-        face_embeddings_pkey
-
-      PRIMARY KEY (id);
-    `);
-  }
-
-
-  /* =========================================
-     ÍNDICE POR FUNCIONÁRIO
-
-     NÃO É UNIQUE.
-
-     O mesmo funcionário pode ter
-     várias fotos.
-  ========================================= */
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_face_embeddings_funcionario_id
-
-    ON face_embeddings(
-      funcionario_id
-    );
-  `);
-}
-
-/* =========================================
-   GARANTIR TUDO
-========================================= */
-
-async function garantirTabelas() {
-  await garantirTabelaFuncoes();
-  await garantirTabelaFuncionarios();
-  await garantirTabelaFaceEmbeddings();
-}
-
-/* =========================================
    BUSCAR OU CRIAR FUNÇÃO
 ========================================= */
 
-async function findOrCreateFuncao(nomeFuncao) {
-  if (!nomeFuncao) {
-    return null;
+async function findOrCreateFuncao(nomeFuncao, empresaId) {
+  if (!nomeFuncao) return null;
+
+  empresaId = Number(empresaId);
+
+  if (!Number.isInteger(empresaId) || empresaId <= 0) {
+    throw new Error("Empresa inválida.");
   }
 
-  const nome = String(nomeFuncao)
-    .trim()
-    .toUpperCase();
+  const nome = String(nomeFuncao).trim().toUpperCase();
 
-  if (!nome) {
-    return null;
-  }
+  if (!nome) return null;
 
-  const existing = await pool.query(
+  const { rows } = await pool.query(
     `
-    SELECT
-      id,
-      nome
-
-    FROM funcoes
-
-    WHERE UPPER(nome) = UPPER($1)
-
-    LIMIT 1
+    INSERT INTO funcoes (nome, empresa_id)
+    VALUES ($1, $2)
+    ON CONFLICT (empresa_id, LOWER(nome))
+    WHERE empresa_id IS NOT NULL
+    DO UPDATE SET nome = EXCLUDED.nome
+    RETURNING id
     `,
-    [nome]
+    [nome, empresaId]
   );
 
-  if (existing.rows[0]) {
-    return existing.rows[0].id;
-  }
-
-  const insert = await pool.query(
-    `
-    INSERT INTO funcoes (
-      nome
-    )
-
-    VALUES ($1)
-
-    RETURNING
-      id,
-      nome
-    `,
-    [nome]
-  );
-
-  return insert.rows[0].id;
+  return rows[0].id;
 }
 
 /* =========================================
    BUSCAR FUNÇÃO PELO ID
 ========================================= */
 
-async function buscarFuncaoPorId(id) {
-  if (!id) {
-    return null;
-  }
+async function buscarFuncaoPorId(id, empresaId) {
+  if (!id || !empresaId) return null;
 
-  const result = await pool.query(
+  const { rows } = await pool.query(
     `
-    SELECT
-      id,
-      nome
-
+    SELECT id, nome
     FROM funcoes
-
     WHERE id = $1
-
+      AND empresa_id = $2
     LIMIT 1
     `,
-    [id]
+    [id, empresaId]
   );
 
-  return result.rows[0] || null;
+  return rows[0] || null;
 }
 
 /* =========================================
@@ -855,9 +91,6 @@ async function gerarNumeroEmpresa(
 exports.listar = async (req, res) => {
 
   try {
-
-    await garantirTabelas();
-
 
     const empresaId =
       req.user?.empresa_id;
@@ -981,6 +214,7 @@ exports.listar = async (req, res) => {
 
           LEFT JOIN funcoes fc
             ON fc.id = f.funcao_id
+            AND fc.empresa_id = f.empresa_id
 
 
           LEFT JOIN empresas e
@@ -1129,6 +363,7 @@ exports.listar = async (req, res) => {
 
         LEFT JOIN funcoes fc
           ON fc.id = f.funcao_id
+          AND fc.empresa_id = f.empresa_id
 
 
         LEFT JOIN empresas e
@@ -1185,9 +420,6 @@ exports.buscarPorId =
   async (req, res) => {
 
     try {
-
-      await garantirTabelas();
-
 
       const id =
         Number(
@@ -1335,6 +567,7 @@ exports.buscarPorId =
           LEFT JOIN funcoes fc
             ON fc.id =
                f.funcao_id
+               AND fc.empresa_id = f.empresa_id
 
           LEFT JOIN empresas e
             ON e.id =
@@ -1376,6 +609,7 @@ exports.buscarPorId =
           LEFT JOIN funcoes fc
             ON fc.id =
                f.funcao_id
+               AND fc.empresa_id = f.empresa_id
 
           LEFT JOIN empresas e
             ON e.id =
@@ -1437,238 +671,14 @@ exports.buscarPorId =
     }
   };
 
-  /* =========================================
-   LISTAR IMAGENS FACIAIS DO FUNCIONÁRIO
+/* =========================================
+ LISTAR IMAGENS FACIAIS DO FUNCIONÁRIO
 ========================================= */
 
 exports.listarImagensRosto =
   async (req, res) => {
 
     try {
-
-      await garantirTabelas();
-
-
-      const funcionarioId =
-        Number(
-          req.params.id
-        );
-
-
-      const empresaId =
-        req.user?.empresa_id;
-
-
-      const role =
-        req.user?.role;
-
-
-      if (
-        !Number.isInteger(
-          funcionarioId
-        ) ||
-        funcionarioId <= 0
-      ) {
-
-        return res.status(400).json({
-          error:
-            "ID do funcionário inválido.",
-        });
-      }
-
-
-      if (
-        role !== "super_admin" &&
-        !empresaId
-      ) {
-
-        return res.status(403).json({
-
-          error:
-            "Usuário não está vinculado a uma empresa.",
-
-        });
-      }
-
-
-      /* =========================================
-         VALIDAR FUNCIONÁRIO
-      ========================================= */
-
-      let funcionarioResult;
-
-
-      if (
-        role === "super_admin"
-      ) {
-
-        funcionarioResult =
-          await pool.query(
-            `
-            SELECT
-              id,
-              empresa_id,
-              numero_empresa,
-              nome
-
-            FROM funcionarios
-
-            WHERE id = $1
-
-            LIMIT 1;
-            `,
-            [
-              funcionarioId,
-            ]
-          );
-
-      } else {
-
-        funcionarioResult =
-          await pool.query(
-            `
-            SELECT
-              id,
-              empresa_id,
-              numero_empresa,
-              nome
-
-            FROM funcionarios
-
-            WHERE id = $1
-
-              AND empresa_id = $2
-
-            LIMIT 1;
-            `,
-            [
-              funcionarioId,
-              empresaId,
-            ]
-          );
-      }
-
-
-      if (
-        funcionarioResult.rows
-          .length === 0
-      ) {
-
-        return res.status(404).json({
-
-          error:
-            "Funcionário não encontrado.",
-
-        });
-      }
-
-
-      const funcionario =
-        funcionarioResult.rows[0];
-
-
-      /* =========================================
-         LISTAR FOTOS
-
-         Não devolvemos BYTEA aqui.
-         Somente informações da foto.
-
-         O frontend carregará cada imagem
-         pelo endpoint de visualização.
-      ========================================= */
-
-      const fotosResult =
-        await pool.query(
-          `
-          SELECT
-
-            id,
-
-            funcionario_id,
-
-            foto_mime,
-
-            octet_length(
-              foto
-            ) AS tamanho_bytes,
-
-            created_at,
-
-            updated_at
-
-          FROM face_embeddings
-
-          WHERE
-            funcionario_id = $1
-
-            AND foto IS NOT NULL
-
-            AND octet_length(
-              foto
-            ) > 0
-
-          ORDER BY
-            created_at DESC,
-            id DESC;
-          `,
-          [
-            funcionarioId,
-          ]
-        );
-
-
-      return res.json({
-
-        ok: true,
-
-        funcionario: {
-
-          id:
-            funcionario.id,
-
-          numero_empresa:
-            funcionario.numero_empresa,
-
-          nome:
-            funcionario.nome,
-
-        },
-
-        quantidade:
-          fotosResult.rows.length,
-
-        imagens:
-          fotosResult.rows,
-
-      });
-
-
-    } catch (err) {
-
-      console.error(
-        "Erro ao listar imagens faciais:",
-        err
-      );
-
-
-      return res.status(500).json({
-
-        error:
-          "Erro ao listar imagens faciais.",
-
-      });
-    }
-  };/* =========================================
-   LISTAR IMAGENS FACIAIS DO FUNCIONÁRIO
-========================================= */
-
-exports.listarImagensRosto =
-  async (req, res) => {
-
-    try {
-
-      await garantirTabelas();
-
 
       const funcionarioId =
         Number(
@@ -1889,9 +899,6 @@ exports.verImagemRosto =
   async (req, res) => {
 
     try {
-
-      await garantirTabelas();
-
 
       const funcionarioId =
         Number(
@@ -2162,17 +1169,14 @@ exports.verImagemRosto =
     }
   };
 
-  /* =========================================
-   EXCLUIR UMA IMAGEM FACIAL
+/* =========================================
+ EXCLUIR UMA IMAGEM FACIAL
 ========================================= */
 
 exports.excluirUmaImagemRosto =
   async (req, res) => {
 
     try {
-
-      await garantirTabelas();
-
 
       const funcionarioId =
         Number(
@@ -2308,39 +1312,24 @@ exports.excluirUmaImagemRosto =
          EXCLUIR SOMENTE ESTA FOTO
       ========================================= */
 
-      const deleteResult =
-        await pool.query(
-          `
-          DELETE FROM face_embeddings
+      const deleteResult = await pool.query(
+        `
+  DELETE FROM face_embeddings fe
+  USING funcionarios f
 
-          WHERE
-            id = $1
+  WHERE fe.id = $1
+    AND fe.funcionario_id = $2
+    AND f.id = fe.funcionario_id
+    AND f.empresa_id = $3
 
-            AND funcionario_id = $2
-
-          RETURNING
-            id,
-            funcionario_id;
-          `,
-          [
-            fotoId,
-            funcionarioId,
-          ]
-        );
-
-
-      if (
-        deleteResult.rowCount === 0
-      ) {
-
-        return res.status(404).json({
-
-          error:
-            "Imagem facial não encontrada.",
-
-        });
-      }
-
+  RETURNING fe.id, fe.funcionario_id
+  `,
+        [
+          fotoId,
+          funcionarioId,
+          empresaId,
+        ]
+      );
 
       /* =========================================
          QUANTIDADE RESTANTE
@@ -2418,7 +1407,6 @@ exports.excluirImagemRosto = async (req, res) => {
   let transacaoIniciada = false;
 
   try {
-    await garantirTabelas();
 
     /* =========================================
        DADOS
@@ -2589,33 +1577,22 @@ exports.excluirImagemRosto = async (req, res) => {
        EXCLUIR CADASTRO FACIAL
     ========================================= */
 
-    const deleteResult =
-      await client.query(
-        `
-        DELETE FROM face_embeddings
+    const deleteResult = await client.query(
+      `
+  DELETE FROM face_embeddings fe
+  USING funcionarios f
 
-        WHERE funcionario_id = $1
+  WHERE fe.funcionario_id = $1
+    AND f.id = fe.funcionario_id
+    AND f.empresa_id = $2
 
-        RETURNING funcionario_id
-        `,
-        [id]
-      );
-
-
-    if (
-      deleteResult.rowCount === 0
-    ) {
-      await client.query(
-        "ROLLBACK"
-      );
-
-      transacaoIniciada = false;
-
-      return res.status(404).json({
-        error:
-          "Cadastro facial não encontrado.",
-      });
-    }
+  RETURNING fe.funcionario_id
+  `,
+      [
+        id,
+        empresaId,
+      ]
+    );
 
 
     /* =========================================
@@ -2679,7 +1656,7 @@ exports.excluirImagemRosto = async (req, res) => {
         await client.query(
           "ROLLBACK"
         );
-      } catch (_) {}
+      } catch (_) { }
     }
 
     console.error(
@@ -2706,7 +1683,6 @@ exports.criar = async (req, res) => {
     await pool.connect();
 
   try {
-    await garantirTabelas();
 
     /* =========================================
        EMPRESA DO USUÁRIO LOGADO
@@ -2858,9 +1834,7 @@ exports.criar = async (req, res) => {
 
     if (funcao_id) {
       const funcaoResult =
-        await buscarFuncaoPorId(
-          funcao_id
-        );
+        await buscarFuncaoPorId(funcao_id, empresaId);
 
       if (!funcaoResult) {
         return res.status(400).json({
@@ -2893,9 +1867,7 @@ exports.criar = async (req, res) => {
             .toUpperCase();
 
         funcaoIdFinal =
-          await findOrCreateFuncao(
-            funcaoNomeFinal
-          );
+          await findOrCreateFuncao(funcaoNomeFinal, empresaId);
       }
     }
 
@@ -3202,7 +2174,6 @@ exports.criar = async (req, res) => {
 exports.atualizar =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const id =
         Number(req.params.id);
@@ -3404,9 +2375,7 @@ exports.atualizar =
 
       if (funcao_id) {
         const funcaoSelecionada =
-          await buscarFuncaoPorId(
-            funcao_id
-          );
+          await buscarFuncaoPorId(funcao_id, empresaDoFuncionario);
 
         if (!funcaoSelecionada) {
           return res.status(400).json({
@@ -3437,9 +2406,7 @@ exports.atualizar =
               .toUpperCase();
 
           funcaoIdFinal =
-            await findOrCreateFuncao(
-              funcaoNomeFinal
-            );
+            await findOrCreateFuncao(funcaoNomeFinal, empresaDoFuncionario);
         }
       }
 
@@ -3697,7 +2664,6 @@ exports.atualizar =
 exports.alterarStatus =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const id =
         Number(req.params.id);

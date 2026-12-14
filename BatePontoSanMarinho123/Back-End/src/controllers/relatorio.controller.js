@@ -5,603 +5,45 @@ const {
   formatarSaldo,
 } = require("../utils/calculos");
 
-
-/* =========================================================
-   GARANTIR TABELA FUNÇÕES
-   MULTIEMPRESA
-========================================================= */
-
-async function garantirTabelaFuncoes() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcoes (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      nome VARCHAR(150) NOT NULL,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS updated_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    DO $$
-    DECLARE
-      constraint_record RECORD;
-    BEGIN
-
-      FOR constraint_record IN
-        SELECT tc.constraint_name
-        FROM information_schema.table_constraints tc
-        INNER JOIN information_schema.constraint_column_usage ccu
-          ON tc.constraint_name = ccu.constraint_name
-         AND tc.constraint_schema = ccu.constraint_schema
-        WHERE tc.table_name = 'funcoes'
-          AND tc.constraint_type = 'UNIQUE'
-          AND ccu.column_name = 'nome'
-      LOOP
-
-        EXECUTE format(
-          'ALTER TABLE funcoes DROP CONSTRAINT IF EXISTS %I',
-          constraint_record.constraint_name
-        );
-
-      END LOOP;
-
-    END $$;
-  `);
-
-  const migracao = await pool.query(`
-    UPDATE funcoes fn
-    SET empresa_id = origem.empresa_id
-    FROM (
-      SELECT
-        funcao_id,
-        MIN(empresa_id) AS empresa_id
-      FROM funcionarios
-      WHERE funcao_id IS NOT NULL
-        AND empresa_id IS NOT NULL
-      GROUP BY funcao_id
-    ) origem
-    WHERE fn.id = origem.funcao_id
-      AND fn.empresa_id IS NULL
-  `);
-
-  if (migracao.rowCount > 0) {
-    console.log(
-      `✅ ${migracao.rowCount} função(ões) antiga(s) vinculada(s) às empresas.`
-    );
-  }
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_funcoes_empresa_id
-    ON funcoes(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-    idx_funcoes_empresa_nome_unique
-    ON funcoes(
-      empresa_id,
-      LOWER(nome)
-    )
-    WHERE empresa_id IS NOT NULL
-  `);
-}
-
-
-/* =========================================================
-   FUNCIONÁRIOS
-   MULTIEMPRESA
-========================================================= */
-
-async function garantirTabelaFuncionarios() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcionarios (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      nome VARCHAR(200) NOT NULL,
-
-      cpf VARCHAR(20) NOT NULL,
-
-      cnpj_empresa VARCHAR(20),
-
-      chegada TIME,
-      intervalo_inicio TIME,
-      intervalo_fim TIME,
-      saida TIME,
-
-      funcao_id BIGINT
-        REFERENCES funcoes(id)
-        ON DELETE SET NULL,
-
-      ativo BOOLEAN
-        NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS cnpj_empresa
-    VARCHAR(20)
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS funcao_id
-    BIGINT REFERENCES funcoes(id)
-    ON DELETE SET NULL
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS ativo
-    BOOLEAN NOT NULL DEFAULT true
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS created_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS updated_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_funcionarios_empresa_id
-    ON funcionarios(empresa_id)
-  `);
-}
-
-
-/* =========================================================
-   PONTOS
-   MULTIEMPRESA
-========================================================= */
-
-async function garantirTabelaPontos() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS pontos (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      tipo TEXT NOT NULL,
-
-      marcado_em TIMESTAMP
-        DEFAULT NOW(),
-
-      data_referencia DATE,
-
-      CHECK (
-        tipo IN (
-          'entrada',
-          'intervalo_inicio',
-          'intervalo_fim',
-          'saida',
-          'auto'
-        )
-      )
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS data_referencia
-    DATE
-  `);
-
-  const migracao = await pool.query(`
-    UPDATE pontos p
-    SET empresa_id = f.empresa_id
-    FROM funcionarios f
-    WHERE p.funcionario_id = f.id
-      AND p.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  if (migracao.rowCount > 0) {
-    console.log(
-      `✅ ${migracao.rowCount} ponto(s) antigo(s) vinculado(s) às empresas.`
-    );
-  }
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_empresa_id
-    ON pontos(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_empresa_funcionario
-    ON pontos(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_empresa_data
-    ON pontos(
-      empresa_id,
-      marcado_em
-    )
-  `);
-}
-
-
-/* =========================================================
-   FALTAS / FOLGAS / FÉRIAS / FERIADOS
-   MULTIEMPRESA
-========================================================= */
-
-async function garantirTabelaFaltas() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS faltas_ajustes (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      data DATE NOT NULL,
-
-      falta BOOLEAN
-        NOT NULL DEFAULT false,
-
-      folga BOOLEAN
-        NOT NULL DEFAULT false,
-
-      ferias BOOLEAN
-        NOT NULL DEFAULT false,
-
-      falta_justificada BOOLEAN
-        NOT NULL DEFAULT false,
-
-      justificativa_falta TEXT,
-
-      feriado BOOLEAN
-        NOT NULL DEFAULT false,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS folga
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS ferias
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS falta_justificada
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS justificativa_falta
-    TEXT
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS feriado
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS created_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS updated_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  const migracao = await pool.query(`
-    UPDATE faltas_ajustes fa
-    SET empresa_id = f.empresa_id
-    FROM funcionarios f
-    WHERE fa.funcionario_id = f.id
-      AND fa.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  if (migracao.rowCount > 0) {
-    console.log(
-      `✅ ${migracao.rowCount} ajuste(s) antigo(s) de faltas vinculado(s) às empresas.`
-    );
-  }
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_faltas_empresa_id
-    ON faltas_ajustes(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_faltas_empresa_funcionario
-    ON faltas_ajustes(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_faltas_empresa_data
-    ON faltas_ajustes(
-      empresa_id,
-      data
-    )
-  `);
-}
-
-
-/* =========================================================
-   ATESTADOS
-   MULTIEMPRESA
-========================================================= */
-
-async function garantirTabelaAtestados() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS atestados (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      data_inicio DATE NOT NULL,
-      data_fim DATE NOT NULL,
-
-      arquivo TEXT NOT NULL,
-
-      repor_horas BOOLEAN
-        NOT NULL DEFAULT false,
-
-      created_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE atestados
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE atestados
-    ADD COLUMN IF NOT EXISTS repor_horas
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  const migracao = await pool.query(`
-    UPDATE atestados a
-    SET empresa_id = f.empresa_id
-    FROM funcionarios f
-    WHERE a.funcionario_id = f.id
-      AND a.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  if (migracao.rowCount > 0) {
-    console.log(
-      `✅ ${migracao.rowCount} atestado(s) antigo(s) vinculado(s) às empresas.`
-    );
-  }
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_atestados_empresa_id
-    ON atestados(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_atestados_empresa_funcionario
-    ON atestados(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-}
-
-
-/* =========================================================
-   GARANTIR TODAS AS TABELAS
-========================================================= */
-
-async function garantirTabelas() {
-  await garantirTabelaFuncoes();
-  await garantirTabelaFuncionarios();
-  await garantirTabelaPontos();
-  await garantirTabelaFaltas();
-  await garantirTabelaAtestados();
-}
-
-
 /* =========================================================
    DESCOBRIR EMPRESA DA REQUISIÇÃO
    CORRIGIDO
 ========================================================= */
 
 function obterEmpresaIdDaRequisicao(req) {
-  const role = String(
-    req.user?.role || ""
-  )
+  const role = String(req.user?.role || "")
     .trim()
     .toLowerCase();
 
-  /*
-    ADMIN / RH / PONTO
-
-    Todos estes usuários pertencem a uma empresa.
-    Portanto a empresa vem obrigatoriamente do JWT.
-  */
+  const empresaJwt = Number(
+    req.user?.empresa_id
+  );
 
   if (
     role === "admin_empresa" ||
     role === "rh_empresa" ||
     role === "ponto_empresa"
   ) {
-    const empresaId = Number(
-      req.user?.empresa_id
-    );
-
-    if (
-      Number.isInteger(empresaId) &&
-      empresaId > 0
-    ) {
-      return empresaId;
-    }
-
-    console.error(
-      "Usuário autenticado sem empresa_id:",
-      {
-        id: req.user?.id,
-        username: req.user?.username,
-        role: req.user?.role,
-        empresa_id: req.user?.empresa_id,
-      }
-    );
-
-    return null;
+    return (
+      Number.isSafeInteger(empresaJwt) &&
+      empresaJwt > 0
+    )
+      ? empresaJwt
+      : null;
   }
-
-  /*
-    SUPER ADMIN
-
-    Pode selecionar uma empresa.
-  */
 
   if (role === "super_admin") {
     const empresaId = Number(
-      req.query?.empresa_id
+      req.query?.empresa_id ?? empresaJwt
     );
 
-    if (
-      Number.isInteger(empresaId) &&
+    return (
+      Number.isSafeInteger(empresaId) &&
       empresaId > 0
-    ) {
-      return empresaId;
-    }
-
-    /*
-      Se futuramente o super admin tiver
-      empresa_id no JWT também aceitamos.
-    */
-
-    const empresaJwt = Number(
-      req.user?.empresa_id
-    );
-
-    if (
-      Number.isInteger(empresaJwt) &&
-      empresaJwt > 0
-    ) {
-      return empresaJwt;
-    }
-
-    return null;
+    )
+      ? empresaId
+      : null;
   }
-
-  console.error(
-    "Não foi possível descobrir a empresa:",
-    {
-      user: req.user,
-    }
-  );
 
   return null;
 }
@@ -617,7 +59,6 @@ async function gerarRelatorioFuncionario(
   ano,
   empresa_id
 ) {
-  await garantirTabelas();
 
   const funcionarioId = Number(id);
   const mesNum = Number(mes);
@@ -633,7 +74,8 @@ async function gerarRelatorioFuncionario(
     mesNum < 1 ||
     mesNum > 12 ||
     !Number.isInteger(anoNum) ||
-    anoNum < 2000
+    anoNum < 2000 ||
+anoNum > 9998
   ) {
     throw new Error("Parâmetros inválidos.");
   }
@@ -899,171 +341,133 @@ async function gerarRelatorioFuncionario(
       ).getDate()
     ).padStart(2, "0")}`;
 
-  const atestadosQuery =
-    await pool.query(
-      `
-    SELECT
-      id,
-      empresa_id,
-      funcionario_id,
+const atestadosQuery = await pool.query(
+  `
+  SELECT
+    id,
+    empresa_id,
+    funcionario_id,
+
+    TO_CHAR(
       data_inicio,
+      'YYYY-MM-DD'
+    ) AS data_inicio,
+
+    TO_CHAR(
       data_fim,
-      arquivo,
-      repor_horas
-    FROM atestados
-    WHERE funcionario_id = $1
-      AND empresa_id = $2
-      AND data_inicio <= $4::date
-      AND data_fim >= $3::date
-    ORDER BY data_inicio ASC, id ASC
-    `,
-      [
-        funcionarioId,
-        empresaId,
-        primeiroDiaMes,
-        ultimoDiaMes,
-      ]
-    );
+      'YYYY-MM-DD'
+    ) AS data_fim,
 
-  const faltasQuery =
-    await pool.query(
-      `
-      SELECT
-        data,
-        falta,
-        folga,
-        ferias,
-        falta_justificada,
-        justificativa_falta,
-        feriado
-      FROM faltas_ajustes
-      WHERE funcionario_id = $1
-        AND empresa_id = $2
-        AND data >= $3::date
-        AND data <= $4::date
-      ORDER BY data ASC
-      `,
-      [
-        funcionarioId,
-        empresaId,
-        primeiroDiaMes,
-        ultimoDiaMes,
-      ]
-    );
+    arquivo,
+    repor_horas
 
-  const mapaAjustes = {};
+  FROM atestados
 
-  for (const item of faltasQuery.rows) {
-    const d = new Date(item.data);
+  WHERE funcionario_id = $1
+    AND empresa_id = $2
+    AND data_inicio::date <= $4::date
+    AND data_fim::date >= $3::date
 
-    d.setHours(0, 0, 0, 0);
+  ORDER BY data_inicio ASC, id ASC
+  `,
+  [
+    funcionarioId,
+    empresaId,
+    primeiroDiaMes,
+    ultimoDiaMes,
+  ]
+);
 
-    const chave =
-      `${d.getFullYear()}-${String(
-        d.getMonth() + 1
-      ).padStart(2, "0")}-${String(
-        d.getDate()
-      ).padStart(2, "0")}`;
+const faltasQuery = await pool.query(
+  `
+  SELECT
+    TO_CHAR(
+      data,
+      'YYYY-MM-DD'
+    ) AS data,
 
-    mapaAjustes[chave] = {
-      falta: !!item.falta,
-      folga: !!item.folga,
-      ferias: !!item.ferias,
-      falta_justificada:
-        !!item.falta_justificada,
-      justificativa_falta:
-        item.justificativa_falta || "",
-      feriado:
-        !!item.feriado,
-    };
-  }
+    falta,
+    folga,
+    ferias,
+    falta_justificada,
+    justificativa_falta,
+    feriado
 
-  const listaAtestados =
-    atestadosQuery.rows;
+  FROM faltas_ajustes
 
-  function diaTemAtestado(data) {
-    if (!data) {
-      return null;
-    }
+  WHERE funcionario_id = $1
+    AND empresa_id = $2
+    AND data >= $3::date
+    AND data <= $4::date
 
-    const diaRef =
-      new Date(data);
+  ORDER BY data ASC
+  `,
+  [
+    funcionarioId,
+    empresaId,
+    primeiroDiaMes,
+    ultimoDiaMes,
+  ]
+);
 
-    diaRef.setHours(
-      0,
-      0,
-      0,
-      0
-    );
+const mapaAjustes = {};
 
-    for (
-      const atestado
-      of listaAtestados
-    ) {
-      const inicio =
-        new Date(
-          atestado.data_inicio
-        );
+for (const item of faltasQuery.rows) {
+  mapaAjustes[item.data] = {
+    falta: !!item.falta,
+    folga: !!item.folga,
+    ferias: !!item.ferias,
 
-      const fim =
-        new Date(
-          atestado.data_fim
-        );
+    falta_justificada:
+      !!item.falta_justificada,
 
-      inicio.setHours(
-        0,
-        0,
-        0,
-        0
-      );
+    justificativa_falta:
+      item.justificativa_falta || "",
 
-      fim.setHours(
-        23,
-        59,
-        59,
-        999
-      );
+    feriado:
+      !!item.feriado,
+  };
+}
 
-      if (
-        diaRef >= inicio &&
-        diaRef <= fim
-      ) {
-        return {
-          /* =====================================
-             ID DO ATESTADO
-          ===================================== */
+const listaAtestados =
+  atestadosQuery.rows;
 
-          id:
-            Number(
-              atestado.id
-            ),
-
-          atestado_id:
-            Number(
-              atestado.id
-            ),
-
-          empresa_id:
-            Number(
-              atestado.empresa_id
-            ),
-
-          funcionario_id:
-            Number(
-              atestado.funcionario_id
-            ),
-
-          arquivo:
-            atestado.arquivo,
-
-          repor_horas:
-            !!atestado.repor_horas,
-        };
-      }
-    }
-
+function diaTemAtestado(data) {
+  if (!data) {
     return null;
   }
+
+  const diaRef =
+    formatarChaveDia(data);
+
+  for (const atestado of listaAtestados) {
+    if (
+      diaRef >= atestado.data_inicio &&
+      diaRef <= atestado.data_fim
+    ) {
+      return {
+        id: Number(atestado.id),
+
+        atestado_id:
+          Number(atestado.id),
+
+        empresa_id:
+          Number(atestado.empresa_id),
+
+        funcionario_id:
+          Number(atestado.funcionario_id),
+
+        arquivo:
+          atestado.arquivo,
+
+        repor_horas:
+          !!atestado.repor_horas,
+      };
+    }
+  }
+
+  return null;
+}
 
   function zerarHora(data) {
     const d =
@@ -1861,7 +1265,7 @@ async function gerarRelatorioFuncionario(
       !!ajusteDia.feriado;
 
     const atestadoDoDia =
-      !!arquivoAtestado;
+  Boolean(atestadoInfo);
 
     if (
       atestadoDoDia &&
@@ -2554,14 +1958,9 @@ async function relatorioFuncionario(
         });
     }
 
-    return res
-      .status(500)
-      .json({
-        error:
-          error.message ||
-          "Erro ao gerar relatório.",
-      });
-  }
+    return res.status(500).json({
+  error: "Erro ao gerar relatório.",
+  });}
 }
 
 
@@ -2590,7 +1989,8 @@ async function relatorioTodosFuncionarios(
       mesNum < 1 ||
       mesNum > 12 ||
       !Number.isInteger(anoNum) ||
-      anoNum < 2000
+      anoNum < 2000 ||
+anoNum > 9998
     ) {
       return res
         .status(400)
@@ -2755,14 +2155,9 @@ async function relatorioTodosFuncionarios(
       error
     );
 
-    return res
-      .status(500)
-      .json({
-        error:
-          error.message ||
-          "Erro ao gerar relatório.",
-      });
-  }
+    return res.status(500).json({
+  error: "Erro ao gerar relatório.",
+});}
 }
 
 

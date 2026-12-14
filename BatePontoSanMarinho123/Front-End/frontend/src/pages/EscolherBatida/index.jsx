@@ -24,6 +24,7 @@ import {
 import { api } from "../../services/api";
 
 import {
+  criarIdentificacaoBatida,
   salvarPontoOffline,
   salvarEstadoFuncionario,
   buscarEstadoFuncionario,
@@ -202,9 +203,9 @@ export default function EscolherBatida() {
 
     usuario?.role === "ponto_empresa" &&
 
-    empresaUsuario &&
+      empresaUsuario &&
 
-    empresaUsuario === empresaFuncionario
+      empresaUsuario === empresaFuncionario
 
       ? empresaUsuario
       : null;
@@ -1077,10 +1078,10 @@ export default function EscolherBatida() {
         if (
 
           Number(data.empresa_id) !==
-            empresaId ||
+          empresaId ||
 
           Number(data.funcionario_id) !==
-            funcionarioId
+          funcionarioId
 
         ) {
 
@@ -1348,480 +1349,322 @@ export default function EscolherBatida() {
      e atualiza a jornada na mesma transação.
   ======================================================= */
 
-  async function baterPontoOffline(tipo) {
-
-    if (
-      !empresaId ||
-      !funcionarioId
-    ) {
-
-      throw new Error(
-        "Empresa ou funcionário não identificado."
-      );
-    }
-
-
-    /* =====================================================
-       CONSULTAR ESTADO ATUAL DO INDEXEDDB
-
-       Não depender somente do state do React.
-    ===================================================== */
-
-    const estado =
-      await buscarEstadoFuncionario(
-
-        empresaId,
-
-        funcionarioId
-
-      );
-
-
-    if (!estado) {
-
-      throw new Error(
-        "Funcionário ainda não preparado para o modo offline."
-      );
-    }
-
-
-    if (
-      estado.requer_atualizacao
-    ) {
-
-      throw new Error(
-
-        estado.motivo ||
-
-        "Atualize a jornada com o servidor."
-
-      );
-    }
-
-
-    if (
-      estado.permissoes?.[tipo] !== true
-    ) {
-
-      setPermissoes(
-
-        estado.permissoes || {
-          ...permissoesIniciais,
-        }
-
-      );
-
-      throw new Error(
-        "Esta batida não está liberada na jornada atual."
-      );
-    }
-
-
-    /* =====================================================
-       GRAVAR PONTO
-
-       Só retorna após a transação ser concluída.
-    ===================================================== */
-
-    const ponto =
-      await salvarPontoOffline({
-
-        empresa_id:
-          empresaId,
-
-        funcionario_id:
-          funcionarioId,
-
-        funcionario_nome:
-          funcionario.nome ||
-          "Funcionário",
-
-        tipo,
-
-      });
-
-
-    console.log(
-      "Ponto gravado no IndexedDB:",
-      ponto
+  async function baterPontoOffline(tipo, identificacao) {
+  if (!empresaId || !funcionarioId) {
+    throw new Error(
+      "Empresa ou funcionário não identificado."
     );
-
-
-    /* =====================================================
-       RECUPERAR NOVO ESTADO
-
-       Não precisamos gravar novamente.
-    ===================================================== */
-
-    try {
-
-      const novoEstado =
-        await buscarEstadoFuncionario(
-
-          empresaId,
-
-          funcionarioId
-
-        );
-
-
-      setPermissoes(
-
-        novoEstado?.permissoes || {
-
-          ...permissoesIniciais,
-
-        }
-
-      );
-
-
-      setModoOfflinePreparado(
-
-        Boolean(
-
-          novoEstado &&
-
-          !novoEstado.requer_atualizacao
-
-        )
-
-      );
-
-    } catch (error) {
-
-      /*
-        O ponto já foi gravado.
-        Não transformar a falha de leitura
-        posterior em falha da marcação.
-      */
-
-      console.warn(
-        "Ponto salvo, mas não foi possível atualizar a tela:",
-        error
-      );
-
-      setPermissoes({
-        ...permissoesIniciais,
-      });
-    }
-
-
-    await atualizarContadorPendentes();
-
-
-    return ponto;
   }
 
+  /* =====================================
+     GRAVAR PONTO COM UUID COMPARTILHADO
+  ===================================== */
+
+  const ponto = await salvarPontoOffline({
+    empresa_id: empresaId,
+    funcionario_id: funcionarioId,
+    funcionario_nome:
+      funcionario.nome || "Funcionário",
+    tipo,
+
+    offline_uuid:
+      identificacao.offline_uuid,
+
+    horario_dispositivo:
+      identificacao.horario_dispositivo,
+  });
+
+  /* =====================================
+     RECUPERAR NOVO ESTADO LOCAL
+  ===================================== */
+
+  try {
+    const novoEstado =
+      await buscarEstadoFuncionario(
+        empresaId,
+        funcionarioId
+      );
+
+    setPermissoes(
+      novoEstado?.permissoes || {
+        ...permissoesIniciais,
+      }
+    );
+
+    setModoOfflinePreparado(
+      Boolean(
+        novoEstado &&
+        !novoEstado.requer_atualizacao
+      )
+    );
+
+  } catch (error) {
+    console.warn(
+      "Ponto salvo, mas não foi possível atualizar a tela."
+    );
+
+    setPermissoes({
+      ...permissoesIniciais,
+    });
+  }
+
+  await atualizarContadorPendentes();
+
+  return ponto;
+}
 
   /* =======================================================
      REGISTRAR PONTO
   ======================================================= */
 
   async function baterPonto(tipo) {
+  if (
+    registrandoRef.current ||
+    loadingStatus ||
+    conflitoPendente
+  ) {
+    return;
+  }
 
-    if (
+  if (permissoes[tipo] !== true) {
+    return;
+  }
 
-      registrandoRef.current ||
+  if (!empresaId || !funcionarioId) {
+    abrirModal(
+      "Atenção",
+      "Empresa ou funcionário não identificado.",
+      true
+    );
 
-      loadingStatus ||
+    return;
+  }
 
-      conflitoPendente
+  registrandoRef.current = true;
+  setRegistrando(true);
 
-    ) {
+  let registrado = false;
+  let tentativaOnline = false;
+  let confirmacaoIncerta = false;
 
-      return;
-    }
+  try {
 
+    /* =====================================
+       GERAR IDENTIFICAÇÃO UMA ÚNICA VEZ
+    ===================================== */
 
-    if (
-      permissoes[tipo] !== true
-    ) {
+    const identificacao =
+      criarIdentificacaoBatida();
 
-      return;
-    }
+    /* =====================================
+       FUNÇÃO PARA SALVAR OFFLINE
+    ===================================== */
 
+    async function registrarOffline() {
+      setOnline(false);
 
-    if (
-      !empresaId ||
-      !funcionarioId
-    ) {
-
-      abrirModal(
-
-        "Atenção",
-
-        "Empresa ou funcionário não identificado.",
-
-        true
-
+      await baterPontoOffline(
+        tipo,
+        identificacao
       );
-
-      return;
-    }
-
-
-    registrandoRef.current = true;
-
-    setRegistrando(true);
-
-
-    let registrado = false;
-
-    let respostaOnlineRecebida = false;
-
-
-    try {
-
-      /* ===================================================
-         REGISTRAR OFFLINE
-      =================================================== */
-
-      if (
-        !navigator.onLine ||
-        !online
-      ) {
-
-        setOnline(false);
-
-
-        await baterPontoOffline(
-          tipo
-        );
-
-
-        registrado = true;
-
-
-        abrirModal(
-
-          "Ponto salvo offline!",
-
-          `${nomesBatidas[tipo]} registrada neste dispositivo. O ponto será enviado quando a conexão voltar.`,
-
-          false
-
-        );
-
-
-        voltarAposBatida();
-
-        return;
-      }
-
-
-      /* ===================================================
-         REGISTRAR ONLINE
-      =================================================== */
-
-      let data;
-
-
-      try {
-
-        const resposta =
-          await api.post(
-
-            "/ponto/bater",
-
-            {
-              funcionario_id:
-                funcionarioId,
-
-              tipo,
-            },
-
-            {
-              timeout: 10000,
-            }
-
-          );
-
-        data = resposta.data;
-
-        respostaOnlineRecebida = true;
-
-
-      } catch (errorOnline) {
-
-        /* =================================================
-           RESPOSTA PERDIDA OU TEMPO ESGOTADO
-
-           O servidor pode ter recebido a batida.
-
-           Não criar automaticamente outra marcação
-           sem a proteção de UUID compartilhado.
-        ================================================= */
-
-        if (
-          erroDeConexao(errorOnline)
-        ) {
-
-          setOnline(false);
-
-          throw new Error(
-
-            "Não foi possível confirmar o registro no servidor. Confira a batida antes de tentar novamente, para evitar duplicidade."
-
-          );
-        }
-
-
-        throw errorOnline;
-      }
-
-
-      /* ===================================================
-         CONFERIR RESPOSTA
-      =================================================== */
-
-      if (
-        data?.ok !== true
-      ) {
-
-        throw new Error(
-
-          data?.error ||
-
-          "O servidor não confirmou a marcação."
-
-        );
-      }
-
 
       registrado = true;
 
-      setOnline(true);
-
-
-      /* ===================================================
-         SALVAR ESTADO OFICIAL
-
-         Incluindo jornada_inicio_ms.
-      =================================================== */
-
-      const novasPermissoes =
-        normalizarPermissoes(data);
-
-
-      setPermissoes(
-        novasPermissoes
-      );
-
-
-      await salvarEstadoOficialLocal(
-        data
-      );
-
-
       abrirModal(
-
-        "Ponto registrado!",
-
-        data?.message ||
-
-        data?.mensagem ||
-
-        `${nomesBatidas[tipo]} registrada com sucesso.`,
-
+        "Ponto salvo offline!",
+        `${nomesBatidas[tipo]} registrada neste dispositivo. O ponto será enviado quando a conexão voltar.`,
         false
-
       );
-
 
       voltarAposBatida();
+    }
 
+    /* =====================================
+       TERMINAL SEM CONEXÃO
+    ===================================== */
 
-    } catch (error) {
+    if (!navigator.onLine || !online) {
+      await registrarOffline();
+      return;
+    }
 
-      console.error(
-        "Erro ao registrar ponto:",
-        error
+    /* =====================================
+       REGISTRAR ONLINE
+    ===================================== */
+
+    let data;
+
+    try {
+      tentativaOnline = true;
+
+      const resposta = await api.post(
+        "/ponto/bater",
+
+        {
+          funcionario_id: funcionarioId,
+          tipo,
+
+          offline_uuid:
+            identificacao.offline_uuid,
+
+          horario_dispositivo:
+            identificacao.horario_dispositivo,
+        },
+
+        {
+          timeout: 10000,
+        }
       );
 
+      data = resposta.data;
+
+    } catch (errorOnline) {
+
+      /* ===================================
+         FALHA OU PERDA DE CONEXÃO
+
+         Utiliza exatamente o mesmo UUID
+         enviado ao servidor.
+      =================================== */
 
       if (
-        error?.response?.data?.permissoes
+        erroDeConexao(errorOnline) ||
+        errorOnline?.response?.status === 500
       ) {
+        confirmacaoIncerta = true;
 
-        setPermissoes(
-
-          normalizarPermissoes(
-            error.response.data
-          )
-
-        );
-      }
-
-
-      if (registrado) {
-
-        abrirModal(
-
-          "Ponto registrado!",
-
-          "A batida foi registrada, mas não foi possível atualizar todas as informações da tela.",
-
-          false
-
-        );
-
-        voltarAposBatida();
+        await registrarOffline();
 
         return;
       }
 
+      /* ===================================
+         ERROS DE AUTORIZAÇÃO OU VALIDAÇÃO
 
-      /*
-        Quando não há confirmação de uma
-        tentativa online, bloqueamos uma
-        repetição imediata na mesma tela.
-      */
+         Não transformar em batida offline.
+      =================================== */
 
-      if (
-        !respostaOnlineRecebida &&
-        online
-      ) {
+      throw errorOnline;
+    }
 
-        setPermissoes({
-          ...permissoesIniciais,
-        });
-      }
+    /* =====================================
+       CONFERIR RESPOSTA DO BACKEND
+    ===================================== */
 
+    if (
+      data?.ok !== true ||
+      !data?.ponto?.id ||
+      Number(data.ponto.empresa_id) !== empresaId ||
+      Number(data.ponto.funcionario_id) !== funcionarioId ||
+      data.ponto.tipo !== tipo
+    ) {
+      confirmacaoIncerta = true;
 
+      throw new Error(
+        "O servidor não confirmou corretamente a marcação."
+      );
+    }
+
+    registrado = true;
+    setOnline(true);
+
+    /* =====================================
+       SALVAR ESTADO OFICIAL
+    ===================================== */
+
+    const novasPermissoes =
+      normalizarPermissoes(data);
+
+    setPermissoes(novasPermissoes);
+
+    await salvarEstadoOficialLocal(data);
+
+    abrirModal(
+      "Ponto registrado!",
+      data.message ||
+        `${nomesBatidas[tipo]} registrada com sucesso.`,
+      false
+    );
+
+    voltarAposBatida();
+
+  } catch (error) {
+
+    console.error(
+      "Erro ao registrar ponto:",
+      error?.code || error?.name
+    );
+
+    /* =====================================
+       PONTO JÁ CONFIRMADO
+    ===================================== */
+
+    if (registrado) {
       abrirModal(
-
-        "Não foi possível confirmar",
-
-        mensagemErro(
-
-          error,
-
-          "Erro ao registrar ponto."
-
-        ),
-
-        true
-
+        "Ponto registrado!",
+        "A batida foi registrada, mas não foi possível atualizar todas as informações da tela.",
+        false
       );
 
+      voltarAposBatida();
 
-    } finally {
+      return;
+    }
 
-      /*
-        Após uma batida bem-sucedida,
-        mantém os botões bloqueados até
-        voltar à tela inicial.
-      */
+    /* =====================================
+       CONFIRMAÇÃO INCERTA
+    ===================================== */
 
-      if (!registrado) {
+    if (confirmacaoIncerta) {
+      setPermissoes({
+        ...permissoesIniciais,
+      });
 
-        registrandoRef.current = false;
+      setConflitoPendente(true);
 
-        setRegistrando(false);
-      }
+      abrirModal(
+        "Não foi possível confirmar",
+        "Confira a batida antes de tentar novamente. Não foi possível confirmar o registro no servidor nem concluir a gravação local.",
+        true
+      );
+
+      return;
+    }
+
+    /* =====================================
+       ATUALIZAR PERMISSÕES
+    ===================================== */
+
+    if (error?.response?.data?.permissoes) {
+      setPermissoes(
+        normalizarPermissoes(
+          error.response.data
+        )
+      );
+
+    } else if (tentativaOnline) {
+      setPermissoes({
+        ...permissoesIniciais,
+      });
+    }
+
+    abrirModal(
+      "Não foi possível registrar",
+      mensagemErro(
+        error,
+        "Erro ao registrar ponto."
+      ),
+      true
+    );
+
+  } finally {
+
+    if (!registrado) {
+      registrandoRef.current = false;
+      setRegistrando(false);
     }
   }
+}
 
 
   /* =======================================================
@@ -2157,10 +2000,9 @@ export default function EscolherBatida() {
 
                 className={
 
-                  `btn ${classe} ${
-                    desabilitado
-                      ? "disabled"
-                      : ""
+                  `btn ${classe} ${desabilitado
+                    ? "disabled"
+                    : ""
                   }`
 
                 }
@@ -2236,12 +2078,11 @@ export default function EscolherBatida() {
 
             className={
 
-              `modal-box ${
-                modalErro
+              `modal-box ${modalErro
 
-                  ? "modal-box-erro"
+                ? "modal-box-erro"
 
-                  : "modal-box-sucesso"
+                : "modal-box-sucesso"
               }`
 
             }

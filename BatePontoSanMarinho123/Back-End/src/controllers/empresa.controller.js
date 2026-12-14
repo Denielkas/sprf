@@ -1,415 +1,6 @@
 const pool = require("../database/pool");
 
 /* =========================================================
-   GARANTIR ESTRUTURA DAS EMPRESAS
-========================================================= */
-
-async function garantirTabelaEmpresas() {
-
-  /* =======================================================
-     TABELA EMPRESAS
-  ======================================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresas (
-      id BIGSERIAL PRIMARY KEY,
-
-      nome VARCHAR(200) NOT NULL,
-
-      nome_fantasia VARCHAR(200),
-
-      cnpj VARCHAR(14),
-
-      cor_primaria VARCHAR(20)
-        NOT NULL DEFAULT '#0d6efd',
-
-      cor_secundaria VARCHAR(20)
-        NOT NULL DEFAULT '#084298',
-
-      logo_arquivo TEXT,
-
-      fundo_arquivo TEXT,
-
-      ativo BOOLEAN
-        NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-
-  /* =======================================================
-     COMPATIBILIDADE COM BANCO ANTIGO
-  ======================================================= */
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS nome_fantasia VARCHAR(200);
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS cnpj VARCHAR(14);
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS cor_primaria VARCHAR(20)
-    NOT NULL DEFAULT '#0d6efd';
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS cor_secundaria VARCHAR(20)
-    NOT NULL DEFAULT '#084298';
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS logo_arquivo TEXT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS fundo_arquivo TEXT;
-  `);
-
-  /* =======================================================
-   IMAGENS ARMAZENADAS DIRETAMENTE NO POSTGRESQL
-======================================================= */
-
-  await pool.query(`
-  ALTER TABLE empresas
-  ADD COLUMN IF NOT EXISTS logo_dados BYTEA;
-`);
-
-  await pool.query(`
-  ALTER TABLE empresas
-  ADD COLUMN IF NOT EXISTS logo_mimetype VARCHAR(100);
-`);
-
-  await pool.query(`
-  ALTER TABLE empresas
-  ADD COLUMN IF NOT EXISTS fundo_dados BYTEA;
-`);
-
-  await pool.query(`
-  ALTER TABLE empresas
-  ADD COLUMN IF NOT EXISTS fundo_mimetype VARCHAR(100);
-`);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS ativo BOOLEAN
-    NOT NULL DEFAULT true;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresas
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-
-  /* =======================================================
-     MIGRAR IMAGENS ANTIGAS
-  ======================================================= */
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_name = 'empresas'
-          AND column_name = 'logo_url'
-      ) THEN
-
-        UPDATE empresas
-        SET logo_arquivo =
-          regexp_replace(
-            logo_url,
-            '^.*/',
-            ''
-          )
-        WHERE
-          logo_arquivo IS NULL
-          AND logo_url IS NOT NULL
-          AND TRIM(logo_url) <> '';
-
-      END IF;
-
-
-      IF EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_name = 'empresas'
-          AND column_name = 'fundo_url'
-      ) THEN
-
-        UPDATE empresas
-        SET fundo_arquivo =
-          regexp_replace(
-            fundo_url,
-            '^.*/',
-            ''
-          )
-        WHERE
-          fundo_arquivo IS NULL
-          AND fundo_url IS NOT NULL
-          AND TRIM(fundo_url) <> '';
-
-      END IF;
-
-    END $$;
-  `);
-
-
-  /* =======================================================
-     TABELA DE CNPJS
-  ======================================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresa_cnpjs (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT NOT NULL
-        REFERENCES empresas(id)
-        ON DELETE CASCADE,
-
-      cnpj VARCHAR(14) NOT NULL,
-
-      nome_exibicao VARCHAR(200),
-
-      principal BOOLEAN
-        NOT NULL DEFAULT false,
-
-      ativo BOOLEAN
-        NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW(),
-
-      UNIQUE (empresa_id, cnpj)
-    );
-  `);
-
-
-  /* =======================================================
-     COMPATIBILIDADE EMPRESA_CNPJS
-  ======================================================= */
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS nome_exibicao VARCHAR(200);
-  `);
-
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_name = 'empresa_cnpjs'
-          AND column_name = 'nome'
-      ) THEN
-
-        UPDATE empresa_cnpjs
-        SET nome_exibicao = nome
-
-        WHERE
-          (
-            nome_exibicao IS NULL
-            OR TRIM(nome_exibicao) = ''
-          )
-
-          AND nome IS NOT NULL
-
-          AND TRIM(nome) <> '';
-
-      END IF;
-
-    END $$;
-  `);
-
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS principal BOOLEAN
-    NOT NULL DEFAULT false;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS ativo BOOLEAN
-    NOT NULL DEFAULT true;
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP
-    DEFAULT NOW();
-  `);
-
-
-  /* =======================================================
-     MIGRAR CNPJ ANTIGO
-  ======================================================= */
-
-  await pool.query(`
-    INSERT INTO empresa_cnpjs (
-      empresa_id,
-      cnpj,
-      nome_exibicao,
-      principal,
-      ativo
-    )
-
-    SELECT
-      e.id,
-      e.cnpj,
-
-      COALESCE(
-        NULLIF(
-          TRIM(e.nome_fantasia),
-          ''
-        ),
-        e.nome
-      ),
-
-      true,
-      true
-
-    FROM empresas e
-
-    WHERE
-      e.cnpj IS NOT NULL
-
-      AND TRIM(e.cnpj) <> ''
-
-      AND NOT EXISTS (
-        SELECT 1
-
-        FROM empresa_cnpjs ec
-
-        WHERE
-          ec.empresa_id = e.id
-
-          AND ec.cnpj = e.cnpj
-      );
-  `);
-
-
-  /* =======================================================
-     GARANTIR UM CNPJ PRINCIPAL
-  ======================================================= */
-
-  await pool.query(`
-    UPDATE empresa_cnpjs ec
-
-    SET
-      principal = true,
-      updated_at = NOW()
-
-    WHERE ec.id IN (
-
-      SELECT
-        MIN(ec2.id)
-
-      FROM empresa_cnpjs ec2
-
-      WHERE
-        ec2.ativo = true
-
-        AND NOT EXISTS (
-
-          SELECT 1
-
-          FROM empresa_cnpjs principal
-
-          WHERE
-            principal.empresa_id =
-              ec2.empresa_id
-
-            AND principal.principal = true
-
-            AND principal.ativo = true
-        )
-
-      GROUP BY
-        ec2.empresa_id
-    );
-  `);
-
-
-  /* =======================================================
-     SINCRONIZAR CNPJ PRINCIPAL
-  ======================================================= */
-
-  await pool.query(`
-    UPDATE empresas e
-
-    SET
-      cnpj = (
-
-        SELECT ec.cnpj
-
-        FROM empresa_cnpjs ec
-
-        WHERE
-          ec.empresa_id = e.id
-
-          AND ec.principal = true
-
-          AND ec.ativo = true
-
-        ORDER BY ec.id ASC
-
-        LIMIT 1
-      ),
-
-      updated_at = NOW()
-
-    WHERE EXISTS (
-
-      SELECT 1
-
-      FROM empresa_cnpjs ec
-
-      WHERE
-        ec.empresa_id = e.id
-
-        AND ec.principal = true
-
-        AND ec.ativo = true
-    );
-  `);
-}
-
-
-/* =========================================================
    FUNÇÕES AUXILIARES
 ========================================================= */
 
@@ -577,9 +168,6 @@ async function listarEmpresas(
 
   try {
 
-    await garantirTabelaEmpresas();
-
-
     const { rows } =
       await pool.query(`
     SELECT
@@ -675,9 +263,6 @@ async function buscarEmpresaPorId(
 ) {
 
   try {
-
-    await garantirTabelaEmpresas();
-
 
     const empresaId =
       Number(
@@ -811,9 +396,6 @@ async function criarEmpresa(
 
 
   try {
-
-    await garantirTabelaEmpresas();
-
 
     let {
       nome,
@@ -1354,9 +936,6 @@ async function atualizarEmpresa(
 
   try {
 
-    await garantirTabelaEmpresas();
-
-
     const empresaId =
       Number(
         req.params.id
@@ -1668,9 +1247,6 @@ async function alterarStatusEmpresa(
 ) {
 
   try {
-
-    await garantirTabelaEmpresas();
-
 
     const empresaId =
       Number(
@@ -2056,8 +1632,6 @@ async function excluirEmpresa(
 
   try {
 
-    await garantirTabelaEmpresas();
-
 
     const empresaId =
       Number(
@@ -2442,8 +2016,6 @@ async function adicionarCnpj(
 
   try {
 
-    await garantirTabelaEmpresas();
-
 
     const empresaId =
       Number(
@@ -2776,8 +2348,6 @@ async function atualizarCnpj(
 
 
   try {
-
-    await garantirTabelaEmpresas();
 
 
     const empresaId =
@@ -3190,8 +2760,6 @@ async function removerCnpj(
 
   try {
 
-    await garantirTabelaEmpresas();
-
 
     const empresaId =
       Number(
@@ -3457,8 +3025,6 @@ async function removerCnpj(
 ========================================================= */
 
 module.exports = {
-
-  garantirTabelaEmpresas,
 
   listarEmpresas,
 

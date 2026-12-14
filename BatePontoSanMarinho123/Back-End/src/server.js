@@ -2,84 +2,212 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
+const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
 
 require("dotenv").config();
 
-/* =========================================================
-   ROTAS
-========================================================= */
-
-const authRoutes =
-  require("./routes/auth.routes");
-
-const funcionariosRoutes =
-  require("./routes/funcionarios.routes");
-
-const pontoRoutes =
-  require("./routes/ponto.routes");
-
-const relatorioRoutes =
-  require("./routes/relatorio.routes");
-
-const funcaoRoutes =
-  require("./routes/funcao.routes");
-
-const atestadoRoutes =
-  require("./routes/atestado.routes");
-
-const bancoHorasRoutes =
-  require("./routes/bancoHoras.routes");
-
-const empresaRoutes =
-  require("./routes/empresa.routes");
 
 /* =========================================================
-   CNPJS DAS EMPRESAS
+   BANCO DE DADOS E MIGRACOES
 ========================================================= */
 
-const empresaCnpjRoutes =
-  require("./routes/empresaCnpj.routes");
+const {
+  executarMigracoes,
+} = require("./database/migrate");
+
 
 /* =========================================================
-   UPLOADS DAS EMPRESAS
+   INICIALIZAR SERVIDOR
 ========================================================= */
 
-const empresaUploadRoutes =
-  require("./routes/empresaUpload.routes");
+async function iniciarServidor() {
 
-/* =========================================================
-   LOGS DO SISTEMA
+  if (
+    !process.env.JWT_SECRET ||
+    Buffer.byteLength(process.env.JWT_SECRET, "utf8") < 32
+  ) {
+    throw new Error(
+      "JWT_SECRET deve possuir pelo menos 32 bytes."
+    );
+  }
 
-   NOVO:
-   Painel de logs acessível pelo Super Admin.
-========================================================= */
+  await executarMigracoes();
 
-const logRoutes =
-  require("./routes/log.routes");
 
-  /* =========================================================
-   SINCRONIZAÇÃO FACIAL DOS TERMINAIS
-========================================================= */
+  /* =======================================================
+     ROTAS
+  ======================================================= */
 
-const faceSyncRoutes =
-  require("./routes/faceSync.routes");
+  const authRoutes =
+    require("./routes/auth.routes");
 
-/* =========================================================
-   APP
-========================================================= */
+  const funcionariosRoutes =
+    require("./routes/funcionarios.routes");
 
-const app = express();
+  const pontoRoutes =
+    require("./routes/ponto.routes");
 
-/* =========================================================
-   MIDDLEWARES
-========================================================= */
+  const relatorioRoutes =
+    require("./routes/relatorio.routes");
 
-app.use(
-  cors({
-    origin: true,
-    credentials: true,
-  })
-);
+  const funcaoRoutes =
+    require("./routes/funcao.routes");
+
+  const atestadoRoutes =
+    require("./routes/atestado.routes");
+
+  const bancoHorasRoutes =
+    require("./routes/bancoHoras.routes");
+
+  const empresaRoutes =
+    require("./routes/empresa.routes");
+
+
+  /* =======================================================
+     CNPJS DAS EMPRESAS
+  ======================================================= */
+
+  const empresaCnpjRoutes =
+    require("./routes/empresaCnpj.routes");
+
+
+  /* =======================================================
+     UPLOADS DAS EMPRESAS
+  ======================================================= */
+
+  const empresaUploadRoutes =
+    require("./routes/empresaUpload.routes");
+
+
+  /* =======================================================
+     LOGS DO SISTEMA
+
+     Painel de logs acessivel pelo Super Admin.
+  ======================================================= */
+
+  const logRoutes =
+    require("./routes/log.routes");
+
+
+  /* =======================================================
+     SINCRONIZACAO FACIAL DOS TERMINAIS
+  ======================================================= */
+
+  const faceSyncRoutes =
+    require("./routes/faceSync.routes");
+
+
+  /* =======================================================
+     APP
+  ======================================================= */
+
+  const app = express();
+
+
+  /* =======================================================
+     MIDDLEWARES
+  ======================================================= */
+
+  /* =======================================================
+     SEGURANÇA HTTP
+  ======================================================= */
+
+  app.disable("x-powered-by");
+
+  app.set("trust proxy", false);
+
+  app.use(
+    helmet({
+      strictTransportSecurity:
+        process.env.NODE_ENV === "production",
+    })
+  );
+
+
+  /* =======================================================
+     CORS - ORIGENS AUTORIZADAS
+  ======================================================= */
+
+  const origensLocais = [
+    "https://localhost:5174",
+    "https://localhost:5175",
+    "https://localhost:4173",
+    "https://localhost:4175",
+    "https://127.0.0.1:5174",
+    "https://127.0.0.1:5175",
+    "https://127.0.0.1:4173",
+    "https://127.0.0.1:4175",
+  ];
+
+  const origensPermitidas = new Set([
+    ...(
+      process.env.NODE_ENV === "production"
+        ? []
+        : origensLocais
+    ),
+
+    ...(process.env.CORS_ORIGINS || "")
+      .split(",")
+      .map(origem => origem.trim())
+      .filter(Boolean),
+  ]);
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+
+        if (!origin || origensPermitidas.has(origin)) {
+          return callback(null, true);
+        }
+
+        const erro = new Error("Origem não autorizada.");
+        erro.code = "CORS_NOT_ALLOWED";
+
+        return callback(erro);
+      },
+
+      credentials: true,
+    })
+  );
+
+
+  /* =======================================================
+     PROTEÇÃO DO LOGIN
+  ======================================================= */
+
+  const limiteLogin = rateLimit({
+    windowMs: 15 * 60 * 1000,
+
+    limit: 10,
+
+    standardHeaders: "draft-7",
+
+    legacyHeaders: false,
+
+    message: {
+      error:
+        "Muitas tentativas de login. Tente novamente em 15 minutos.",
+    },
+  });
+
+  app.post(
+    "/api/auth/login",
+    limiteLogin,
+
+    express.json({
+      limit: "16kb",
+    }),
+
+    express.urlencoded({
+      extended: false,
+      limit: "16kb",
+    })
+  );
+
+  /* =======================================================
+   MIDDLEWARES GERAIS
+======================================================= */
 
 app.use(
   express.json({
@@ -94,488 +222,523 @@ app.use(
   })
 );
 
-/* =========================================================
-   PASTA DE UPLOADS
+  /* =======================================================
+     PASTA DE UPLOADS
 
-   Se UPLOADS_DIR não estiver definido:
+     Se UPLOADS_DIR nao estiver definido:
 
-   Back-End/
-      uploads/
-         empresas/
-========================================================= */
+     Back-End/
+        uploads/
+           empresas/
+  ======================================================= */
 
-const uploadsPath =
-  process.env.UPLOADS_DIR
-    ? path.resolve(
+  const uploadsPath =
+    process.env.UPLOADS_DIR
+      ? path.resolve(
         process.env.UPLOADS_DIR
       )
-    : path.resolve(
+      : path.resolve(
         __dirname,
         "../uploads"
       );
 
-/* =========================================================
-   PASTA EMPRESAS
-========================================================= */
 
-const empresasUploadsPath =
-  path.join(
-    uploadsPath,
-    "empresas"
-  );
+  /* =======================================================
+     PASTA EMPRESAS
+  ======================================================= */
 
-/* =========================================================
-   RELATÓRIOS
-========================================================= */
+  const empresasUploadsPath =
+    path.join(
+      uploadsPath,
+      "empresas"
+    );
 
-const relatoriosPath =
-  path.resolve(
-    __dirname,
-    "relatorios"
-  );
 
-/* =========================================================
-   CRIAR PASTAS
-========================================================= */
+  /* =======================================================
+     RELATORIOS
+  ======================================================= */
 
-if (
-  !fs.existsSync(
-    uploadsPath
-  )
-) {
-  fs.mkdirSync(
-    uploadsPath,
-    {
-      recursive: true,
-    }
-  );
-}
+  const relatoriosPath = process.env.RELATORIOS_DIR
+    ? path.resolve(process.env.RELATORIOS_DIR)
+    : path.resolve(__dirname, "relatorios");
 
-if (
-  !fs.existsSync(
-    empresasUploadsPath
-  )
-) {
-  fs.mkdirSync(
-    empresasUploadsPath,
-    {
-      recursive: true,
-    }
-  );
-}
 
-if (
-  !fs.existsSync(
-    relatoriosPath
-  )
-) {
-  fs.mkdirSync(
-    relatoriosPath,
-    {
-      recursive: true,
-    }
-  );
-}
+  /* =======================================================
+     CRIAR PASTAS
+  ======================================================= */
 
-/* =========================================================
-   DEBUG DAS PASTAS
-========================================================= */
+  if (
+    !fs.existsSync(
+      uploadsPath
+    )
+  ) {
 
-console.log(
-  "=========================================="
-);
-
-console.log(
-  "📂 Uploads:",
-  uploadsPath
-);
-
-console.log(
-  "🏢 Imagens empresas:",
-  empresasUploadsPath
-);
-
-console.log(
-  "📄 Relatórios:",
-  relatoriosPath
-);
-
-console.log(
-  "=========================================="
-);
-
-/* =========================================================
-   ARQUIVOS ESTÁTICOS
-========================================================= */
-
-app.use(
-  "/uploads",
-  express.static(
-    uploadsPath
-  )
-);
-
-/* =========================================================
-   RELATÓRIOS ESTÁTICOS
-========================================================= */
-
-app.use(
-  "/relatorios",
-  express.static(
-    relatoriosPath
-  )
-);
-
-/* =========================================================
-   ROTA DE TESTE
-========================================================= */
-
-app.get(
-  "/",
-  (_req, res) => {
-    return res.send(
-      "API SPRF rodando com sucesso 🚀"
+    fs.mkdirSync(
+      uploadsPath,
+      {
+        recursive: true,
+      }
     );
   }
-);
 
-/* =========================================================
-   TESTE DE UPLOADS
-========================================================= */
 
-app.get(
-  "/api/teste-uploads",
-  (_req, res) => {
-    let arquivos = [];
+  if (
+    !fs.existsSync(
+      empresasUploadsPath
+    )
+  ) {
 
-    try {
-      if (
-        fs.existsSync(
-          empresasUploadsPath
-        )
-      ) {
-        arquivos =
-          fs.readdirSync(
-            empresasUploadsPath
-          );
+    fs.mkdirSync(
+      empresasUploadsPath,
+      {
+        recursive: true,
       }
-    } catch (error) {
-      console.error(
-        "Erro ao listar uploads:",
-        error
+    );
+  }
+
+
+  if (
+    !fs.existsSync(
+      relatoriosPath
+    )
+  ) {
+
+    fs.mkdirSync(
+      relatoriosPath,
+      {
+        recursive: true,
+      }
+    );
+  }
+
+  /* =======================================================
+     ARQUIVOS ESTATICOS
+  ======================================================= */
+
+  app.use(
+    "/uploads",
+    express.static(
+      uploadsPath
+    )
+  );
+
+
+  /* =======================================================
+     RELATORIOS ESTATICOS
+  ======================================================= */
+
+  app.use(
+    "/relatorios",
+    express.static(
+      relatoriosPath
+    )
+  );
+
+
+  /* =======================================================
+     ROTA DE TESTE
+  ======================================================= */
+
+  app.get(
+    "/",
+    (_req, res) => {
+
+      return res.send(
+        "API Ponto DEK rodando com sucesso 🚀"
       );
     }
+  );
 
-    return res.json({
-      ok: true,
+  /* =======================================================
+     AUTH
+  ======================================================= */
 
-      uploadsPath,
+  app.use(
+    "/api/auth",
+    authRoutes
+  );
 
-      empresasUploadsPath,
 
-      arquivos,
-    });
-  }
-);
+  /* =======================================================
+     EMPRESAS
+  ======================================================= */
 
-/* =========================================================
-   AUTH
-========================================================= */
+  app.use(
+    "/api/empresas",
+    empresaUploadRoutes
+  );
 
-app.use(
-  "/api/auth",
-  authRoutes
-);
 
-/* =========================================================
-   EMPRESAS
-========================================================= */
+  app.use(
+    "/api/empresas",
+    empresaRoutes
+  );
 
-app.use(
-  "/api/empresas",
-  empresaUploadRoutes
-);
 
-app.use(
-  "/api/empresas",
-  empresaRoutes
-);
+  /* =======================================================
+     CNPJS DAS EMPRESAS
 
-/* =========================================================
-   CNPJS DAS EMPRESAS
+     GET
+     /api/empresa-cnpjs
 
-   GET
-   /api/empresa-cnpjs
+     POST
+     /api/empresa-cnpjs
 
-   POST
-   /api/empresa-cnpjs
+     PUT
+     /api/empresa-cnpjs/:id
 
-   PUT
-   /api/empresa-cnpjs/:id
+     PATCH
+     /api/empresa-cnpjs/:id/principal
 
-   PATCH
-   /api/empresa-cnpjs/:id/principal
+     DELETE
+     /api/empresa-cnpjs/:id
+  ======================================================= */
 
-   DELETE
-   /api/empresa-cnpjs/:id
-========================================================= */
+  app.use(
+    "/api/empresa-cnpjs",
+    empresaCnpjRoutes
+  );
 
-app.use(
-  "/api/empresa-cnpjs",
-  empresaCnpjRoutes
-);
 
-/* =========================================================
-   FUNCIONÁRIOS
-========================================================= */
+  /* =======================================================
+     FUNCIONARIOS
+  ======================================================= */
 
-app.use(
-  "/api/funcionarios",
-  funcionariosRoutes
-);
+  app.use(
+    "/api/funcionarios",
+    funcionariosRoutes
+  );
 
-/* =========================================================
-   PONTO
-========================================================= */
 
-app.use(
-  "/api/ponto",
-  pontoRoutes
-);
+  /* =======================================================
+     PONTO
+  ======================================================= */
 
-/* =========================================================
-   RELATÓRIO
-========================================================= */
+  app.use(
+    "/api/ponto",
+    pontoRoutes
+  );
 
-app.use(
-  "/api/relatorio",
-  relatorioRoutes
-);
 
-/* =========================================================
-   FUNÇÕES
-========================================================= */
+  /* =======================================================
+     RELATORIO
+  ======================================================= */
 
-app.use(
-  "/api/funcoes",
-  funcaoRoutes
-);
+  app.use(
+    "/api/relatorio",
+    relatorioRoutes
+  );
 
-/* =========================================================
-   ATESTADOS
-========================================================= */
 
-app.use(
-  "/api/atestado",
-  atestadoRoutes
-);
+  /* =======================================================
+     FUNCOES
+  ======================================================= */
 
-/* =========================================================
-   BANCO DE HORAS
-========================================================= */
+  app.use(
+    "/api/funcoes",
+    funcaoRoutes
+  );
 
-app.use(
-  "/api/banco-horas",
-  bancoHorasRoutes
-);
 
-/* =========================================================
-   LOGS DO SISTEMA
+  /* =======================================================
+     ATESTADOS
+  ======================================================= */
 
-   GET /api/logs
-   GET /api/logs/tipos
+  app.use(
+    "/api/atestado",
+    atestadoRoutes
+  );
 
-   IMPORTANTE:
-   A proteção de Super Admin fica dentro de log.routes.js.
-========================================================= */
 
-app.use(
-  "/api/logs",
-  logRoutes
-);
+  /* =======================================================
+     BANCO DE HORAS
+  ======================================================= */
 
-/* =========================================================
-   SINCRONIZAÇÃO FACIAL OFFLINE
+  app.use(
+    "/api/banco-horas",
+    bancoHorasRoutes
+  );
 
-   GET /api/terminal/faces
-========================================================= */
 
-app.use(
-  "/api/terminal",
-  faceSyncRoutes
-);
+  /* =======================================================
+     LOGS DO SISTEMA
 
-/* =========================================================
-   404
+     GET /api/logs
+     GET /api/logs/tipos
 
-   SEMPRE DEVE FICAR DEPOIS DE TODAS AS ROTAS
-========================================================= */
+     IMPORTANTE:
+     A protecao de Super Admin fica dentro de log.routes.js.
+  ======================================================= */
 
-app.use(
-  (req, res) => {
-    return res
-      .status(404)
-      .json({
-        error:
-          "Rota não encontrada.",
+  app.use(
+    "/api/logs",
+    logRoutes
+  );
 
-        method:
-          req.method,
 
-        path:
-          req.originalUrl,
-      });
-  }
-);
+  /* =======================================================
+     SINCRONIZACAO FACIAL OFFLINE
 
-/* =========================================================
-   TRATAMENTO GLOBAL DE ERROS
-========================================================= */
+     GET /api/terminal/faces
+  ======================================================= */
 
-app.use(
-  (
-    err,
-    req,
-    res,
-    next
-  ) => {
-    console.error(
-      "🔥 ERRO GLOBAL:"
-    );
+  app.use(
+    "/api/terminal",
+    faceSyncRoutes
+  );
 
-    console.error(
-      err
-    );
 
-    /* =====================================================
-       ERRO DE PDF
-    ===================================================== */
+  /* =======================================================
+     404
 
-    if (
-      err?.message ===
-      "Somente arquivos PDF são permitidos."
-    ) {
+     SEMPRE DEVE FICAR DEPOIS DE TODAS AS ROTAS
+  ======================================================= */
+
+  app.use(
+    (req, res) => {
+
       return res
-        .status(400)
+        .status(404)
         .json({
+
           error:
-            err.message,
+            "Rota não encontrada.",
+
+          method:
+            req.method,
+
+          path:
+            req.originalUrl,
         });
     }
+  );
 
-    /* =====================================================
-       ERRO DE IMAGEM
-    ===================================================== */
 
-    if (
-      err?.message ===
-      "Somente imagens JPG, JPEG, PNG ou WEBP são permitidas."
-    ) {
+  /* =======================================================
+     TRATAMENTO GLOBAL DE ERROS
+  ======================================================= */
+
+  app.use(
+    (
+      err,
+      req,
+      res,
+      next
+    ) => {
+
+      if (res.headersSent) {
+
+        return next(err);
+      }
+
+      if (err?.code === "CORS_NOT_ALLOWED") {
+        return res.status(403).json({
+          error: "Origem não autorizada.",
+        });
+      }
+
+      if (err?.type === "entity.too.large") {
+        return res.status(413).json({
+          error: "Requisição excede o tamanho permitido.",
+        });
+      }
+
+      if (err?.type === "entity.parse.failed") {
+        return res.status(400).json({
+          error: "Formato de requisição inválido.",
+        });
+      }
+
+      console.error(
+        "Erro global:",
+        err?.code || err?.type || err?.name
+      );
+
+
+      /* ===================================================
+         ERRO DE PDF
+      =================================================== */
+
+      if (
+        err?.message ===
+        "Somente arquivos PDF são permitidos."
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            error:
+              err.message,
+          });
+      }
+
+
+      /* ===================================================
+         ERRO DE IMAGEM
+      =================================================== */
+
+      if (
+        err?.message ===
+        "Somente imagens JPG, JPEG, PNG ou WEBP são permitidas."
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            error:
+              err.message,
+          });
+      }
+
+
+      /* ===================================================
+         ARQUIVO MUITO GRANDE
+      =================================================== */
+
+      if (
+        err?.code ===
+        "LIMIT_FILE_SIZE"
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            error:
+              "O arquivo excede o limite de 10MB.",
+          });
+      }
+
+
+      /* ===================================================
+         MUITOS ARQUIVOS
+      =================================================== */
+
+      if (
+        err?.code ===
+        "LIMIT_FILE_COUNT"
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            error:
+              "Quantidade máxima de arquivos excedida.",
+          });
+      }
+
+
+      /* ===================================================
+         CAMPO DE UPLOAD ERRADO
+      =================================================== */
+
+      if (
+        err?.code ===
+        "LIMIT_UNEXPECTED_FILE"
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            error:
+              "Campo de arquivo inválido.",
+          });
+      }
+
+
+      /* ===================================================
+         ERRO GENERICO
+      =================================================== */
+
       return res
-        .status(400)
+        .status(500)
         .json({
+
           error:
-            err.message,
+            "Erro interno do servidor.",
         });
     }
+  );
 
-    /* =====================================================
-       ARQUIVO MUITO GRANDE
-    ===================================================== */
 
-    if (
-      err?.code ===
-      "LIMIT_FILE_SIZE"
-    ) {
-      return res
-        .status(400)
-        .json({
-          error:
-            "O arquivo excede o limite de 10MB.",
-        });
-    }
+  /* =======================================================
+     PORTA
+  ======================================================= */
 
-    /* =====================================================
-       MUITOS ARQUIVOS
-    ===================================================== */
+  const PORT =
+    Number(
+      process.env.PORT
+    ) ||
+    4000;
 
-    if (
-      err?.code ===
-      "LIMIT_FILE_COUNT"
-    ) {
-      return res
-        .status(400)
-        .json({
-          error:
-            "Quantidade máxima de arquivos excedida.",
-        });
-    }
 
-    /* =====================================================
-       CAMPO DE UPLOAD ERRADO
-    ===================================================== */
+  /* =======================================================
+     INICIAR SERVIDOR
 
-    if (
-      err?.code ===
-      "LIMIT_UNEXPECTED_FILE"
-    ) {
-      return res
-        .status(400)
-        .json({
-          error:
-            "Campo de arquivo inválido.",
-        });
-    }
+     Somente apos a conclusao das migracoes.
+  ======================================================= */
 
-    /* =====================================================
-       ERRO GENÉRICO
-    ===================================================== */
-
-    return res
-      .status(500)
-      .json({
-        error:
-          "Erro interno do servidor.",
-      });
-  }
-);
-
-/* =========================================================
-   PORTA
-========================================================= */
-
-const PORT =
-  Number(
-    process.env.PORT
-  ) ||
-  4000;
-
-/* =========================================================
-   INICIAR SERVIDOR
-========================================================= */
-
-app.listen(
+  const server = app.listen(
   PORT,
   "0.0.0.0",
   () => {
-    console.log(
-      `🚀 API SPRF rodando na porta ${PORT}`
-    );
-
-    console.log(
-      `🔗 Local: http://127.0.0.1:${PORT}`
-    );
-
-    console.log(
-      `🖼 Teste uploads: http://127.0.0.1:${PORT}/api/teste-uploads`
-    );
-
-    console.log(
-      `🏢 CNPJs: http://127.0.0.1:${PORT}/api/empresa-cnpjs`
-    );
-
-    console.log(
-      `📋 Logs: http://127.0.0.1:${PORT}/api/logs`
-    );
+    console.log("==========================================");
+    console.log("✅ Banco de dados preparado");
+    console.log("✅ Migrações verificadas");
+    console.log("✅ Proteções HTTP ativadas");
+    console.log(`🚀 API Ponto DEK rodando na porta ${PORT}`);
+    console.log(`🔗 Local: http://127.0.0.1:${PORT}`);
+    console.log("==========================================");
   }
 );
+
+
+  /* =======================================================
+     ERROS DE INICIALIZACAO DO SERVIDOR
+  ======================================================= */
+
+  server.on(
+    "error",
+    (error) => {
+
+      console.error(
+        "❌ ERRO NO SERVIDOR:",
+        error.message
+      );
+
+      process.exit(1);
+    }
+  );
+
+}
+
+
+/* =========================================================
+   EXECUTAR INICIALIZACAO SEGURA
+========================================================= */
+
+iniciarServidor().catch(error => {
+
+  console.error(
+    "=========================================="
+  );
+
+  console.error(
+    "❌ FALHA AO INICIAR O PONTO DEK"
+  );
+
+  console.error(
+    error
+  );
+
+  console.error(
+    "=========================================="
+  );
+
+  process.exit(1);
+
+});

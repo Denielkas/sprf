@@ -74,311 +74,6 @@ function obterEmpresaIdDaRequisicao(req) {
 }
 
 /* =========================================================
-   GARANTIR TABELA EMPRESAS
-========================================================= */
-
-async function garantirTabelaEmpresas() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empresas (
-      id BIGSERIAL PRIMARY KEY,
-
-      nome VARCHAR(200)
-        NOT NULL,
-
-      nome_fantasia VARCHAR(200),
-
-      cnpj VARCHAR(14),
-
-      ativo BOOLEAN
-        NOT NULL
-        DEFAULT true,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-}
-
-/* =========================================================
-   GARANTIR TABELA FUNÇÕES
-========================================================= */
-
-async function garantirTabelaFuncoes() {
-  await garantirTabelaEmpresas();
-
-  /* =======================================================
-     CRIAR TABELA
-  ======================================================= */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcoes (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT,
-
-      nome VARCHAR(150)
-        NOT NULL,
-
-      created_at TIMESTAMP
-        DEFAULT NOW(),
-
-      updated_at TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-  /* =======================================================
-     GARANTIR COLUNAS
-  ======================================================= */
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS
-      empresa_id BIGINT;
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS
-      nome VARCHAR(150);
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS
-      created_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcoes
-    ADD COLUMN IF NOT EXISTS
-      updated_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  /* =======================================================
-     REMOVER UNIQUE ANTIGO DE nome
-
-     Antigamente:
-       nome UNIQUE
-
-     Isso impediria:
-       Empresa 1 -> RECEPCIONISTA
-       Empresa 2 -> RECEPCIONISTA
-
-     Agora a função é única POR EMPRESA.
-  ======================================================= */
-
-  await pool.query(`
-    DO $$
-    DECLARE
-      registro RECORD;
-    BEGIN
-
-      FOR registro IN
-
-        SELECT
-          con.conname
-
-        FROM pg_constraint con
-
-        JOIN pg_class rel
-          ON rel.oid =
-             con.conrelid
-
-        WHERE rel.relname =
-              'funcoes'
-
-          AND con.contype =
-              'u'
-
-          AND pg_get_constraintdef(
-                con.oid
-              ) = 'UNIQUE (nome)'
-
-      LOOP
-
-        EXECUTE format(
-          'ALTER TABLE funcoes DROP CONSTRAINT IF EXISTS %I',
-          registro.conname
-        );
-
-      END LOOP;
-
-    END $$;
-  `);
-
-  /* =======================================================
-     REMOVER ÍNDICE UNIQUE ANTIGO APENAS EM nome
-  ======================================================= */
-
-  const indices =
-    await pool.query(`
-      SELECT
-        indexname,
-        indexdef
-
-      FROM pg_indexes
-
-      WHERE tablename =
-            'funcoes'
-
-        AND indexdef ILIKE
-            '%UNIQUE%';
-    `);
-
-  for (
-    const indice of
-    indices.rows
-  ) {
-    const definicao =
-      String(
-        indice.indexdef || ""
-      )
-        .toLowerCase()
-        .replace(/\s+/g, " ");
-
-    const somenteNome =
-      definicao.includes("(nome)") &&
-      !definicao.includes("empresa_id");
-
-    if (somenteNome) {
-      try {
-        await pool.query(
-          `DROP INDEX IF EXISTS "${indice.indexname}";`
-        );
-
-        console.log(
-          "Índice antigo removido:",
-          indice.indexname
-        );
-
-      } catch (erro) {
-        console.log(
-          "Não foi possível remover índice:",
-          indice.indexname,
-          erro.message
-        );
-      }
-    }
-  }
-
-  /* =======================================================
-     MIGRAR FUNÇÕES ANTIGAS
-
-     Caso uma função antiga esteja com empresa_id NULL,
-     tentamos descobrir a empresa pelos funcionários.
-  ======================================================= */
-
-  const migracao =
-    await pool.query(`
-      UPDATE funcoes fn
-
-      SET empresa_id =
-        origem.empresa_id
-
-      FROM (
-        SELECT
-          funcao_id,
-          MIN(empresa_id)
-            AS empresa_id
-
-        FROM funcionarios
-
-        WHERE funcao_id
-              IS NOT NULL
-
-          AND empresa_id
-              IS NOT NULL
-
-        GROUP BY
-          funcao_id
-      ) origem
-
-      WHERE fn.id =
-            origem.funcao_id
-
-        AND fn.empresa_id
-            IS NULL;
-    `);
-
-  if (
-    migracao.rowCount > 0
-  ) {
-    console.log(
-      `Funções antigas migradas: ${migracao.rowCount}`
-    );
-  }
-
-  /* =======================================================
-     FOREIGN KEY
-  ======================================================= */
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF NOT EXISTS (
-        SELECT 1
-
-        FROM pg_constraint
-
-        WHERE conname =
-          'funcoes_empresa_id_fkey'
-      ) THEN
-
-        ALTER TABLE funcoes
-
-        ADD CONSTRAINT
-          funcoes_empresa_id_fkey
-
-        FOREIGN KEY (
-          empresa_id
-        )
-
-        REFERENCES empresas(id)
-
-        ON DELETE RESTRICT;
-
-      END IF;
-
-    END $$;
-  `);
-
-  /* =======================================================
-     ÍNDICE EMPRESA
-  ======================================================= */
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_funcoes_empresa_id
-
-    ON funcoes(
-      empresa_id
-    );
-  `);
-
-  /* =======================================================
-     FUNÇÃO ÚNICA POR EMPRESA
-  ======================================================= */
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-      idx_funcoes_empresa_nome_unique
-
-    ON funcoes (
-      empresa_id,
-      LOWER(TRIM(nome))
-    )
-
-    WHERE empresa_id
-          IS NOT NULL;
-  `);
-}
-
-/* =========================================================
    BUSCAR EMPRESA
 ========================================================= */
 
@@ -490,7 +185,6 @@ async function validarEmpresaDaRequisicao(
 exports.listar =
   async (req, res) => {
     try {
-      await garantirTabelaFuncoes();
 
       const validacao =
         await validarEmpresaDaRequisicao(
@@ -574,7 +268,6 @@ exports.listar =
 exports.buscarPorId =
   async (req, res) => {
     try {
-      await garantirTabelaFuncoes();
 
       const funcaoId =
         Number(
@@ -669,7 +362,6 @@ exports.buscarPorId =
 exports.criar =
   async (req, res) => {
     try {
-      await garantirTabelaFuncoes();
 
       const nome =
         String(
@@ -843,7 +535,6 @@ exports.criar =
 exports.alterar =
   async (req, res) => {
     try {
-      await garantirTabelaFuncoes();
 
       const funcaoId =
         Number(
@@ -1088,7 +779,6 @@ exports.alterar =
 exports.excluir =
   async (req, res) => {
     try {
-      await garantirTabelaFuncoes();
 
       const funcaoId =
         Number(
@@ -1241,9 +931,6 @@ exports.excluir =
 /* =========================================================
    EXPORTS AUXILIARES
 ========================================================= */
-
-exports.garantirTabelaFuncoes =
-  garantirTabelaFuncoes;
 
 exports.obterEmpresaIdDaRequisicao =
   obterEmpresaIdDaRequisicao;

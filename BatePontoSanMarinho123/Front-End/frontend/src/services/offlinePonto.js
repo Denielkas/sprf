@@ -314,71 +314,11 @@ function chaveEstado(
    do dispositivo.
 ========================================================= */
 
-function criarDataHoraLocalISO(
-  agora = new Date()
-) {
-
-  const pad = valor =>
-    String(valor).padStart(2, "0");
-
-  const ano = agora.getFullYear();
-
-  const mes = pad(
-    agora.getMonth() + 1
-  );
-
-  const dia = pad(
-    agora.getDate()
-  );
-
-  const hora = pad(
-    agora.getHours()
-  );
-
-  const minuto = pad(
-    agora.getMinutes()
-  );
-
-  const segundo = pad(
-    agora.getSeconds()
-  );
-
-  const milissegundo =
-    String(
-      agora.getMilliseconds()
-    ).padStart(3, "0");
-
-
-  /* =======================================================
-     FUSO HORÁRIO DO DISPOSITIVO
-  ======================================================= */
-
-  const offsetMinutos =
-    -agora.getTimezoneOffset();
-
-  const sinal =
-    offsetMinutos >= 0
-      ? "+"
-      : "-";
-
-  const absoluto =
-    Math.abs(offsetMinutos);
-
-  const offsetHoras = pad(
-    Math.floor(absoluto / 60)
-  );
-
-  const offsetRestante = pad(
-    absoluto % 60
-  );
-
-
-  return (
-    `${ano}-${mes}-${dia}` +
-    `T${hora}:${minuto}:${segundo}` +
-    `.${milissegundo}` +
-    `${sinal}${offsetHoras}:${offsetRestante}`
-  );
+export function criarIdentificacaoBatida() {
+  return {
+    offline_uuid: gerarUUID(),
+    horario_dispositivo: new Date().toISOString(),
+  };
 }
 
 
@@ -859,72 +799,81 @@ export async function buscarEstadoFuncionario(
 ========================================================= */
 
 export async function salvarPontoOffline({
-
   empresa_id,
-
   funcionario_id,
-
   funcionario_nome,
-
   tipo,
-
+  offline_uuid = null,
+  horario_dispositivo = null,
 }) {
-
   const empresaId =
     validarId(empresa_id, "Empresa");
 
   const funcionarioId =
-    validarId(
-      funcionario_id,
-      "Funcionário"
-    );
+    validarId(funcionario_id, "Funcionário");
 
-
-  if (
-    !TIPOS_PERMITIDOS.includes(tipo)
-  ) {
-
-    throw new Error(
-      "Tipo de batida inválido."
-    );
+  if (!TIPOS_PERMITIDOS.includes(tipo)) {
+    throw new Error("Tipo de batida inválido.");
   }
 
+  /* =====================================
+     IDENTIFICAÇÃO COMPARTILHADA
+  ===================================== */
 
-  const agora = new Date();
+  if (
+    offline_uuid === null &&
+    horario_dispositivo === null
+  ) {
+    const identificacao =
+      criarIdentificacaoBatida();
 
-  const agoraMs =
-    agora.getTime();
+    offline_uuid =
+      identificacao.offline_uuid;
 
+    horario_dispositivo =
+      identificacao.horario_dispositivo;
+  }
+
+  const uuidRegex =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  if (
+    typeof offline_uuid !== "string" ||
+    !uuidRegex.test(offline_uuid)
+  ) {
+    throw new Error("UUID da batida inválido.");
+  }
+
+  if (typeof horario_dispositivo !== "string") {
+    throw new Error("Horário da batida inválido.");
+  }
+
+  const agora = new Date(horario_dispositivo);
+  const agoraMs = agora.getTime();
+
+  if (
+    !Number.isFinite(agoraMs) ||
+    agora.toISOString() !== horario_dispositivo
+  ) {
+    throw new Error("Horário da batida inválido.");
+  }
+
+  /* =====================================
+     MONTAR REGISTRO
+  ===================================== */
 
   const ponto = {
-
-    offline_uuid:
-      gerarUUID(),
-
-    empresa_id:
-      empresaId,
-
-    funcionario_id:
-      funcionarioId,
-
-    funcionario_nome:
-      funcionario_nome || null,
-
+    offline_uuid,
+    empresa_id: empresaId,
+    funcionario_id: funcionarioId,
+    funcionario_nome: funcionario_nome || null,
     tipo,
-
-    horario_dispositivo:
-      criarDataHoraLocalISO(agora),
-
-    status:
-      "pendente",
-
-    criado_em:
-      agora.toISOString(),
+    horario_dispositivo,
+    status: "pendente",
+    criado_em: new Date().toISOString(),
   };
 
-
   return executarTransacao(
-
     [
       STORE_PONTOS,
       STORE_ESTADOS,
@@ -932,195 +881,164 @@ export async function salvarPontoOffline({
 
     "readwrite",
 
-    (
-      transaction,
-      resultado,
-      cancelar
-    ) => {
+    (transaction, resultado, cancelar) => {
 
       const storePontos =
-        transaction.objectStore(
-          STORE_PONTOS
-        );
+        transaction.objectStore(STORE_PONTOS);
 
       const storeEstados =
-        transaction.objectStore(
-          STORE_ESTADOS
-        );
+        transaction.objectStore(STORE_ESTADOS);
 
+      const chave = chaveEstado(
+        empresaId,
+        funcionarioId
+      );
 
-      /* ===================================================
-         CARREGAR ESTADO ANTERIOR
-      =================================================== */
+      /* =====================================
+         VERIFICAR UUID JÁ SALVO
+      ===================================== */
 
-      const chave =
-        chaveEstado(
-          empresaId,
-          funcionarioId
-        );
+      const consultaExistente =
+        storePontos.get(offline_uuid);
 
-      const request =
-        storeEstados.get(chave);
-
-
-      request.onsuccess = () => {
-
+      consultaExistente.onsuccess = () => {
         try {
 
-          const estadoAnterior =
-            validarEstadoJornada(
-              request.result || null,
-              agoraMs
-            );
+          const existente =
+            consultaExistente.result;
 
+          if (existente) {
+            const mesmoPonto =
+              Number(existente.empresa_id) === empresaId &&
+              Number(existente.funcionario_id) === funcionarioId &&
+              existente.tipo === tipo &&
+              new Date(
+                existente.horario_dispositivo
+              ).getTime() === agoraMs;
 
-          /* ===============================================
-             FUNCIONÁRIO AINDA NÃO PREPARADO
-          =============================================== */
+            if (!mesmoPonto) {
+              cancelar(
+                new Error(
+                  "Conflito na identificação da batida."
+                )
+              );
 
-          if (!estadoAnterior) {
+              return;
+            }
 
-            cancelar(
-              new Error(
-                "Funcionário ainda não preparado para o modo offline."
-              )
-            );
-
+            resultado(existente);
             return;
           }
 
+          /* =====================================
+             BUSCAR ESTADO LOCAL
+          ===================================== */
 
-          /* ===============================================
-             ESTADO PRECISA DE ATUALIZAÇÃO
-          =============================================== */
+          const request =
+            storeEstados.get(chave);
 
-          if (
-            estadoAnterior.requer_atualizacao
-          ) {
+          request.onsuccess = () => {
+            try {
 
-            cancelar(
-              new Error(
-                estadoAnterior.motivo ||
-                "Atualize a jornada com o servidor."
-              )
-            );
+              const estadoAnterior =
+                validarEstadoJornada(
+                  request.result || null,
+                  agoraMs
+                );
 
-            return;
-          }
+              if (!estadoAnterior) {
+                cancelar(
+                  new Error(
+                    "Funcionário ainda não preparado para o modo offline."
+                  )
+                );
 
+                return;
+              }
 
-          /* ===============================================
-             VALIDAR SEQUÊNCIA
-          =============================================== */
+              if (estadoAnterior.requer_atualizacao) {
+                cancelar(
+                  new Error(
+                    estadoAnterior.motivo ||
+                    "Atualize a jornada com o servidor."
+                  )
+                );
 
-          if (
-            !estadoAnterior.permissoes?.[tipo]
-          ) {
+                return;
+              }
 
-            cancelar(
-              new Error(
-                "Esta batida não está liberada no estado atual da jornada."
-              )
-            );
+              if (!estadoAnterior.permissoes?.[tipo]) {
+                cancelar(
+                  new Error(
+                    "Esta batida não está liberada no estado atual da jornada."
+                  )
+                );
 
-            return;
-          }
+                return;
+              }
 
+              /* =====================================
+                 INÍCIO DA JORNADA
+              ===================================== */
 
-          /* ===============================================
-             DEFINIR INÍCIO DA JORNADA
-          =============================================== */
+              let inicioJornada =
+                estadoAnterior.jornada_inicio_ms;
 
-          let inicioJornada =
-            estadoAnterior.jornada_inicio_ms;
+              if (tipo === "entrada") {
+                inicioJornada = agoraMs;
+              }
 
+              if (tipo === "saida") {
+                inicioJornada = null;
+              }
 
-          // Nova jornada.
+              /* =====================================
+                 ATUALIZAR ESTADO
+              ===================================== */
 
-          if (tipo === "entrada") {
+              const novoEstado = {
+                chave,
+                empresa_id: empresaId,
+                funcionario_id: funcionarioId,
+                ultima_batida: tipo,
 
-            inicioJornada =
-              agoraMs;
-          }
+                permissoes:
+                  calcularPermissoesLocais(tipo),
 
+                jornada_inicio_ms:
+                  inicioJornada,
 
-          // Jornada encerrada.
+                ultima_batida_ms:
+                  agoraMs,
 
-          if (tipo === "saida") {
+                ultimo_offline_uuid:
+                  ponto.offline_uuid,
 
-            inicioJornada =
-              null;
-          }
+                origem: "offline",
 
+                requer_atualizacao: false,
 
-          /*
-            Em início e retorno de intervalo,
-            preservamos o horário da entrada.
-          */
+                jornada_expirada: false,
 
+                atualizado_em:
+                  new Date().toISOString(),
+              };
 
-          /* ===============================================
-             NOVO ESTADO LOCAL
-          =============================================== */
+              /* =====================================
+                 GRAVAR PONTO E ESTADO JUNTOS
+              ===================================== */
 
-          const novoEstado = {
+              storePontos.add(ponto);
+              storeEstados.put(novoEstado);
 
-            chave,
+              resultado(ponto);
 
-            empresa_id:
-              empresaId,
-
-            funcionario_id:
-              funcionarioId,
-
-            ultima_batida:
-              tipo,
-
-            permissoes:
-              calcularPermissoesLocais(
-                tipo
-              ),
-
-            jornada_inicio_ms:
-              inicioJornada,
-
-            ultima_batida_ms:
-              agoraMs,
-
-            ultimo_offline_uuid:
-              ponto.offline_uuid,
-
-            origem:
-              "offline",
-
-            requer_atualizacao:
-              false,
-
-            jornada_expirada:
-              false,
-
-            atualizado_em:
-              agora.toISOString(),
+            } catch (error) {
+              cancelar(error);
+            }
           };
 
-
-          /* ===============================================
-             GRAVAR PONTO E ESTADO JUNTOS
-          =============================================== */
-
-          storePontos.add(
-            ponto
-          );
-
-          storeEstados.put(
-            novoEstado
-          );
-
-
-          resultado(ponto);
-
         } catch (error) {
-
           cancelar(error);
         }
       };

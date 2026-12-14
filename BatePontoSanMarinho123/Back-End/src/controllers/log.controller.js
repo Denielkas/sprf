@@ -1,11 +1,6 @@
 const pool =
   require("../database/pool");
 
-const {
-  garantirTabelaLogs,
-} = require("../services/log.service");
-
-
 /* =========================================================
    LISTAR LOGS
 
@@ -14,8 +9,6 @@ const {
 
 async function listarLogs(req, res) {
   try {
-    await garantirTabelaLogs();
-
 
     const {
       empresa_id,
@@ -351,8 +344,6 @@ async function listarTiposLog(
   res
 ) {
   try {
-    await garantirTabelaLogs();
-
 
     const result =
       await pool.query(`

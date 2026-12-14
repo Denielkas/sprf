@@ -177,182 +177,6 @@ function obterEmpresaIdDaRequisicao(req) {
 }
 
 
-/* =========================================================
-   GARANTIR TABELA BANCO DE HORAS
-   MULTIEMPRESA
-========================================================= */
-
-async function ensureBancoHorasTable() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS banco_horas_ajustes (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      mes INTEGER NOT NULL,
-      ano INTEGER NOT NULL,
-
-      ajuste_minutos INTEGER
-        NOT NULL DEFAULT 0,
-
-      observacao TEXT,
-
-      criado_em TIMESTAMP
-        DEFAULT NOW(),
-
-      atualizado_em TIMESTAMP
-        DEFAULT NOW()
-    );
-  `);
-
-
-  /*
-    Caso a tabela seja de uma versão antiga do sistema,
-    adiciona empresa_id.
-  */
-
-  await pool.query(`
-    ALTER TABLE banco_horas_ajustes
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-
-  /* =====================================================
-     MIGRAR AJUSTES ANTIGOS
-
-     Descobre empresa_id através do funcionário.
-  ===================================================== */
-
-  const migracao = await pool.query(`
-    UPDATE banco_horas_ajustes bha
-
-    SET empresa_id = f.empresa_id
-
-    FROM funcionarios f
-
-    WHERE bha.funcionario_id = f.id
-      AND bha.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-
-  if (migracao.rowCount > 0) {
-    console.log(
-      `✅ ${migracao.rowCount} ajuste(s) antigo(s) do banco de horas migrado(s) para empresas.`
-    );
-  }
-
-
-  /* =====================================================
-     REMOVER UNIQUE ANTIGO
-  ===================================================== */
-
-  await pool.query(`
-    DO $$
-    DECLARE
-      constraint_name TEXT;
-    BEGIN
-
-      SELECT tc.constraint_name
-      INTO constraint_name
-
-      FROM information_schema.table_constraints tc
-
-      WHERE tc.table_name = 'banco_horas_ajustes'
-        AND tc.constraint_type = 'UNIQUE'
-        AND tc.constraint_name <>
-          'banco_horas_ajustes_empresa_func_mes_ano_key'
-
-      LIMIT 1;
-
-      IF constraint_name IS NOT NULL THEN
-        EXECUTE format(
-          'ALTER TABLE banco_horas_ajustes DROP CONSTRAINT IF EXISTS %I',
-          constraint_name
-        );
-      END IF;
-
-    END $$;
-  `);
-
-
-  /* =====================================================
-     NOVA CONSTRAINT MULTIEMPRESA
-  ===================================================== */
-
-  await pool.query(`
-    DO $$
-    BEGIN
-
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname =
-          'banco_horas_ajustes_empresa_func_mes_ano_key'
-      ) THEN
-
-        ALTER TABLE banco_horas_ajustes
-
-        ADD CONSTRAINT
-          banco_horas_ajustes_empresa_func_mes_ano_key
-
-        UNIQUE (
-          empresa_id,
-          funcionario_id,
-          mes,
-          ano
-        );
-
-      END IF;
-
-    END $$;
-  `);
-
-
-  /* =====================================================
-     ÍNDICES
-  ===================================================== */
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_banco_horas_empresa
-
-    ON banco_horas_ajustes(
-      empresa_id
-    )
-  `);
-
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_banco_horas_empresa_funcionario
-
-    ON banco_horas_ajustes(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_banco_horas_empresa_periodo
-
-    ON banco_horas_ajustes(
-      empresa_id,
-      mes,
-      ano
-    )
-  `);
-}
 
 
 /* =========================================================
@@ -691,8 +515,6 @@ async function buscarBancoHorasInterno(
 
 async function listarBancoHoras(req, res) {
   try {
-    await ensureBancoHorasTable();
-
 
     const {
       mes,
@@ -813,8 +635,6 @@ async function salvarAjusteBancoHoras(
   res
 ) {
   try {
-    await ensureBancoHorasTable();
-
 
     const {
       funcionario_id,
@@ -1002,8 +822,6 @@ async function gerarPdfBancoHoras(
   res
 ) {
   try {
-    await ensureBancoHorasTable();
-
 
     const {
       mes,
@@ -1375,8 +1193,6 @@ async function gerarExcelBancoHoras(
   res
 ) {
   try {
-    await ensureBancoHorasTable();
-
 
     const {
       mes,

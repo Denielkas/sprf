@@ -1639,3 +1639,48 @@ input[type="time"]:disabled {
     transform: scale(1);
   }
 }
+
+/* =========================================================
+   JUSTIFICATIVA DA FALTA
+========================================================= */
+
+.modalCardRelatorio .justificativa-label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  margin-top: 18px;
+  color: #e2e8f0;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.modalCardRelatorio .justificativa-textarea {
+  display: block;
+  width: 100%;
+  min-height: 100px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  border-radius: 10px;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: 0.2s ease;
+}
+
+.modalCardRelatorio .justificativa-textarea::placeholder {
+  color: #94a3b8;
+}
+
+.modalCardRelatorio .justificativa-textarea:focus {
+  border-color: var(--empresa-cor-primaria, #0d6efd);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.12);
+}

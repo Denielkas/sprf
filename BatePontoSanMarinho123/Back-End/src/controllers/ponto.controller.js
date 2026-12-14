@@ -64,486 +64,6 @@ async function buscarFuncionarioDaEmpresa(
   return rows[0] || null;
 }
 
-
-/* =========================================
-   GARANTE TABELA FUNCOES
-========================================= */
-async function garantirTabelaFuncoes() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcoes (
-      id BIGSERIAL PRIMARY KEY,
-      nome VARCHAR(150) NOT NULL UNIQUE,
-      created_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-}
-
-
-/* =========================================
-   GARANTE TABELA FUNCIONARIOS
-========================================= */
-async function garantirTabelaFuncionarios() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS funcionarios (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      nome VARCHAR(200) NOT NULL,
-      cpf VARCHAR(20) NOT NULL,
-
-      chegada TIME,
-      intervalo_inicio TIME,
-      intervalo_fim TIME,
-      saida TIME,
-
-      funcao_id BIGINT
-        REFERENCES funcoes(id)
-        ON DELETE SET NULL,
-
-      cnpj_empresa VARCHAR(20),
-
-      ativo BOOLEAN NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP DEFAULT NOW(),
-      updated_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS funcao_id
-    BIGINT REFERENCES funcoes(id)
-    ON DELETE SET NULL
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS cnpj_empresa
-    VARCHAR(20)
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS ativo
-    BOOLEAN NOT NULL DEFAULT true
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS created_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    ALTER TABLE funcionarios
-    ADD COLUMN IF NOT EXISTS updated_at
-    TIMESTAMP DEFAULT NOW()
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_funcionarios_empresa_id
-    ON funcionarios(empresa_id)
-  `);
-}
-
-
-/* =========================================
-   GARANTE TABELA PONTOS
-   + SUPORTE PARA BATIDAS OFFLINE
-========================================= */
-async function garantirTabelaPontos() {
-  /* =====================================
-     CRIAR TABELA CASO NÃO EXISTA
-  ===================================== */
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS pontos (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      tipo TEXT NOT NULL,
-
-      marcado_em TIMESTAMP DEFAULT NOW(),
-
-      offline_uuid UUID,
-
-      origem VARCHAR(30)
-        NOT NULL DEFAULT 'online',
-
-      marcado_offline BOOLEAN
-        NOT NULL DEFAULT FALSE,
-
-      horario_dispositivo TIMESTAMP,
-
-      sincronizado_em TIMESTAMP,
-
-      CHECK (
-        tipo IN (
-          'entrada',
-          'intervalo_inicio',
-          'intervalo_fim',
-          'saida',
-          'auto'
-        )
-      )
-    );
-  `);
-
-
-  /* =====================================
-     EMPRESA
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-
-  /* =====================================
-     UUID DA BATIDA OFFLINE
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS offline_uuid
-    UUID
-  `);
-
-
-  /* =====================================
-     ORIGEM
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS origem
-    VARCHAR(30)
-    NOT NULL DEFAULT 'online'
-  `);
-
-
-  /* =====================================
-     IDENTIFICA SE FOI MARCADO SEM INTERNET
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS marcado_offline
-    BOOLEAN
-    NOT NULL DEFAULT FALSE
-  `);
-
-
-  /* =====================================
-     HORÁRIO ORIGINAL DO DISPOSITIVO
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS horario_dispositivo
-    TIMESTAMP
-  `);
-
-
-  /* =====================================
-     MOMENTO EM QUE CHEGOU AO SERVIDOR
-  ===================================== */
-
-  await pool.query(`
-    ALTER TABLE pontos
-    ADD COLUMN IF NOT EXISTS sincronizado_em
-    TIMESTAMP
-  `);
-
-
-  /* =====================================
-     ÍNDICES
-  ===================================== */
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_empresa_id
-    ON pontos(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_funcionario_id
-    ON pontos(funcionario_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_pontos_empresa_funcionario
-    ON pontos(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-
-
-  /* =====================================
-     PROTEÇÃO CONTRA DUPLICIDADE OFFLINE
-  ===================================== */
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-    idx_pontos_offline_uuid
-    ON pontos(offline_uuid)
-    WHERE offline_uuid IS NOT NULL
-  `);
-}
-
-
-/* =========================================
-   MIGRAR PONTOS ANTIGOS PARA EMPRESA
-========================================= */
-async function migrarEmpresaPontosAntigos() {
-  const result = await pool.query(`
-    UPDATE pontos p
-
-    SET empresa_id = f.empresa_id
-
-    FROM funcionarios f
-
-    WHERE p.funcionario_id = f.id
-      AND p.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  if (result.rowCount > 0) {
-    console.log(
-      `✅ ${result.rowCount} ponto(s) antigo(s) vinculado(s) às empresas.`
-    );
-  }
-}
-
-
-/* =========================================
-   GARANTE TABELA FALTAS / AJUSTES
-========================================= */
-async function garantirTabelaFaltas() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS faltas_ajustes (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      data DATE NOT NULL,
-
-      falta BOOLEAN NOT NULL DEFAULT false,
-      folga BOOLEAN NOT NULL DEFAULT false,
-      ferias BOOLEAN NOT NULL DEFAULT false,
-
-      falta_justificada BOOLEAN
-        NOT NULL DEFAULT false,
-
-      justificativa_falta TEXT,
-
-      feriado BOOLEAN
-        NOT NULL DEFAULT false,
-
-      created_at TIMESTAMP DEFAULT NOW(),
-      updated_at TIMESTAMP DEFAULT NOW(),
-
-      UNIQUE (funcionario_id, data)
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS falta
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS folga
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS ferias
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS falta_justificada
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS justificativa_falta
-    TEXT
-  `);
-
-  await pool.query(`
-    ALTER TABLE faltas_ajustes
-    ADD COLUMN IF NOT EXISTS feriado
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    UPDATE faltas_ajustes fa
-
-    SET empresa_id = f.empresa_id
-
-    FROM funcionarios f
-
-    WHERE fa.funcionario_id = f.id
-      AND fa.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-    uq_faltas_ajustes_funcionario_data
-
-    ON faltas_ajustes (
-      funcionario_id,
-      data
-    )
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_faltas_ajustes_empresa
-    ON faltas_ajustes(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_faltas_ajustes_empresa_funcionario
-
-    ON faltas_ajustes(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-}
-
-
-/* =========================================
-   GARANTE TABELA ATESTADOS
-========================================= */
-async function garantirTabelaAtestados() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS atestados (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT
-        REFERENCES empresas(id)
-        ON DELETE RESTRICT,
-
-      funcionario_id BIGINT NOT NULL
-        REFERENCES funcionarios(id)
-        ON DELETE CASCADE,
-
-      data_inicio DATE NOT NULL,
-      data_fim DATE NOT NULL,
-
-      arquivo TEXT NOT NULL,
-
-      repor_horas BOOLEAN
-        NOT NULL DEFAULT false,
-
-      created_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    ALTER TABLE atestados
-    ADD COLUMN IF NOT EXISTS empresa_id
-    BIGINT REFERENCES empresas(id)
-    ON DELETE RESTRICT
-  `);
-
-  await pool.query(`
-    ALTER TABLE atestados
-    ADD COLUMN IF NOT EXISTS repor_horas
-    BOOLEAN NOT NULL DEFAULT false
-  `);
-
-  await pool.query(`
-    UPDATE atestados a
-
-    SET empresa_id = f.empresa_id
-
-    FROM funcionarios f
-
-    WHERE a.funcionario_id = f.id
-      AND a.empresa_id IS NULL
-      AND f.empresa_id IS NOT NULL
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_atestados_empresa_id
-    ON atestados(empresa_id)
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS
-    idx_atestados_empresa_funcionario
-
-    ON atestados(
-      empresa_id,
-      funcionario_id
-    )
-  `);
-}
-
-
-/* =========================================
-   GARANTE TODAS AS TABELAS
-========================================= */
-async function garantirTabelas() {
-  await garantirTabelaFuncoes();
-  await garantirTabelaFuncionarios();
-  await garantirTabelaPontos();
-  await migrarEmpresaPontosAntigos();
-  await garantirTabelaFaltas();
-  await garantirTabelaAtestados();
-}
-
-
 /* =========================================
    TIMEZONE
 ========================================= */
@@ -689,20 +209,37 @@ function dataBRparaISO(dataBR) {
   );
 }
 
+function dataISOValida(valor) {
+  if (
+    typeof valor !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(valor) ||
+    valor.startsWith("0000-")
+  ) {
+    return false;
+  }
+
+  const data = new Date(
+    `${valor}T00:00:00.000Z`
+  );
+
+  return (
+    Number.isFinite(data.getTime()) &&
+    data.toISOString().slice(0, 10) === valor
+  );
+}
 
 function normalizarHora(valor) {
-  if (!valor) {
+  if (!valor) return null;
+
+  const texto = String(valor).trim();
+
+  if (
+    !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(texto)
+  ) {
     return null;
   }
 
-  const texto =
-    String(valor).trim();
-
-  if (texto.length >= 5) {
-    return texto.slice(0, 5);
-  }
-
-  return null;
+  return texto.slice(0, 5);
 }
 
 
@@ -1001,7 +538,6 @@ function montarResumoBatidas(turno) {
 exports.statusBatidas =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const funcionarioId =
         Number(
@@ -1230,14 +766,234 @@ exports.statusBatidas =
     }
   };
 
+async function registrarBatidaOnline(
+  funcionarioId,
+  empresaId,
+  tipoSolicitado = null,
+  offlineUuid = null,
+  horarioDispositivo = null
+) {
+  let dataHora = null;
 
+  if (offlineUuid !== null || horarioDispositivo !== null) {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    if (
+      typeof offlineUuid !== "string" ||
+      !uuidRegex.test(offlineUuid) ||
+      typeof horarioDispositivo !== "string"
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Identificação da batida inválida.",
+      };
+    }
+
+    dataHora = new Date(horarioDispositivo);
+
+    if (
+      !Number.isFinite(dataHora.getTime()) ||
+      dataHora.toISOString() !== horarioDispositivo
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Horário do dispositivo inválido.",
+      };
+    }
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const bloqueado = await bloquearFuncionario(
+      client,
+      funcionarioId,
+      empresaId
+    );
+
+    if (!bloqueado) {
+      await client.query("ROLLBACK");
+
+      return {
+        ok: false,
+        status: 404,
+        error: "Funcionário não encontrado nesta empresa.",
+      };
+    }
+
+    const marcadoEm = dataHoraAgoraSQL();
+
+    if (offlineUuid) {
+      const confirmado =
+        await buscarPontoOfflineConfirmado(
+          client,
+          offlineUuid,
+          empresaId,
+          funcionarioId,
+          tipoSolicitado,
+          dataHora
+        );
+
+      if (confirmado) {
+        const turnoAtualizado =
+          await buscarTurnoAberto(
+            funcionarioId,
+            empresaId,
+            {
+              executor: client,
+              referencia: marcadoEm,
+            }
+          );
+
+        await client.query("COMMIT");
+
+        return {
+          ok: true,
+          repetido: true,
+          tipo: confirmado.tipo,
+          ponto: confirmado,
+          turnoAtualizado,
+        };
+      }
+    }
+
+    const turno = await buscarTurnoAberto(
+      funcionarioId,
+      empresaId,
+      {
+        executor: client,
+        referencia: marcadoEm,
+      }
+    );
+
+    const ultimaBatida =
+      obterUltimaBatidaDoTurno(turno)?.tipo || null;
+
+    const permissoes =
+      getPermissoesPorUltimaBatida(ultimaBatida);
+
+    let tipo = tipoSolicitado;
+
+    if (!tipo) {
+      const sequencia = {
+        entrada: "intervalo_inicio",
+        intervalo_inicio: "intervalo_fim",
+        intervalo_fim: "saida",
+        saida: "entrada",
+      };
+
+      tipo = sequencia[ultimaBatida] || "entrada";
+    }
+
+    if (!permissoes[tipo]) {
+      await client.query("ROLLBACK");
+
+      return {
+        ok: false,
+        status: 403,
+        error: "Esta batida não está liberada agora.",
+        tipo_solicitado: tipo,
+        ultima_batida: ultimaBatida,
+        permissoes,
+      };
+    }
+
+    const { rows } = await client.query(
+      `
+      INSERT INTO pontos (
+        empresa_id,
+        funcionario_id,
+        tipo,
+        marcado_em,
+        offline_uuid,
+        horario_dispositivo,
+        origem,
+        marcado_offline
+      )
+
+      VALUES (
+        $1,
+        $2,
+        $3,
+        $4::timestamp,
+        $5::uuid,
+        date_trunc(
+          'second',
+          $6::timestamptz AT TIME ZONE 'America/Sao_Paulo'
+        ),
+        'online',
+        FALSE
+      )
+
+      ON CONFLICT (offline_uuid)
+      WHERE offline_uuid IS NOT NULL
+      DO NOTHING
+
+      RETURNING
+        id,
+        empresa_id,
+        funcionario_id,
+        tipo,
+        marcado_em
+      `,
+      [
+        empresaId,
+        funcionarioId,
+        tipo,
+        marcadoEm,
+        offlineUuid,
+        dataHora?.toISOString() || null,
+      ]
+    );
+
+    if (!rows.length) {
+      await client.query("ROLLBACK");
+
+      return {
+        ok: false,
+        status: 409,
+        error: "Conflito na identificação da batida.",
+      };
+    }
+
+    const turnoAtualizado =
+      await buscarTurnoAberto(
+        funcionarioId,
+        empresaId,
+        {
+          executor: client,
+          referencia: marcadoEm,
+        }
+      );
+
+    await client.query("COMMIT");
+
+    return {
+      ok: true,
+      tipo,
+      ponto: rows[0],
+      turnoAtualizado,
+    };
+
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => { });
+    throw err;
+
+  } finally {
+    client.release();
+  }
+}
 /* =========================================================
    BATER PONTO PELOS BOTÕES
 ========================================================= */
 exports.bater =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const funcionarioId =
         Number(
@@ -1367,182 +1123,52 @@ exports.bater =
           });
       }
 
-      /* =====================================
-         ESTADO ANTES DA BATIDA
-      ===================================== */
+      const resultado = await registrarBatidaOnline(
+  funcionarioId,
+  empresaId,
+  tipo,
+  req.body.offline_uuid,
+  req.body.horario_dispositivo
+);
 
-      const turno =
-        await buscarTurnoAberto(
-          funcionarioId,
-          empresaId
-        );
+if (!resultado.ok) {
+  return res.status(resultado.status).json(resultado);
+}
 
-      const ultimaBatidaRegistro =
-        obterUltimaBatidaDoTurno(
-          turno
-        );
+const ponto = resultado.ponto;
 
-      const ultimaBatida =
-        ultimaBatidaRegistro?.tipo ||
-        null;
+const nomesBatidas = {
+  entrada: "Entrada",
+  intervalo_inicio: "Início do intervalo",
+  intervalo_fim: "Retorno do intervalo",
+  saida: "Saída",
+};
 
-      const permissoes =
-        getPermissoesPorUltimaBatida(
-          ultimaBatida
-        );
+if (!resultado.repetido) {
+  await registrarLog({
+    req,
+    empresa_id: empresaId,
+    funcionario_id: funcionario.id,
+    tipo: "PONTO",
+    acao: `PONTO_${tipo.toUpperCase()}`,
+    descricao:
+      `${funcionario.nome} registrou ${nomesBatidas[tipo]}.`,
 
-      console.log(
-        "ESTADO ANTES DA BATIDA =>",
-        {
-          ultima_batida:
-            ultimaBatida,
-
-          tipo_solicitado:
-            tipo,
-
-          permissoes,
-        }
-      );
-
-      /* =====================================
-         BLOQUEAR BATIDA INVÁLIDA
-      ===================================== */
-
-      if (!permissoes[tipo]) {
-        console.log(
-          "❌ BATIDA BLOQUEADA"
-        );
-
-        console.log(
-          "================================="
-        );
-
-        return res
-          .status(403)
-          .json({
-            ok: false,
-
-            error:
-              "Esta batida não está liberada agora.",
-
-            tipo_solicitado:
-              tipo,
-
-            ultima_batida:
-              ultimaBatida,
-
-            permissoes,
-          });
-      }
-
-      /* =====================================
-         REGISTRAR PONTO
-      ===================================== */
-
-      const marcadoEm =
-        dataHoraAgoraSQL();
-
-      const { rows } =
-        await pool.query(
-          `
-          INSERT INTO pontos (
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          )
-
-          VALUES (
-            $1,
-            $2,
-            $3,
-            $4::timestamp
-          )
-
-          RETURNING
-            id,
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          `,
-          [
-            empresaId,
-            funcionarioId,
-            tipo,
-            marcadoEm,
-          ]
-        );
-
-      const ponto =
-        rows[0];
-
-      /* =====================================
-         REGISTRAR LOG DA BATIDA
-      ===================================== */
-
-      const nomesBatidas = {
-        entrada:
-          "Entrada",
-
-        intervalo_inicio:
-          "Início do intervalo",
-
-        intervalo_fim:
-          "Retorno do intervalo",
-
-        saida:
-          "Saída",
-      };
-
-      await registrarLog({
-        req,
-
-        empresa_id:
-          empresaId,
-
-        funcionario_id:
-          funcionario.id,
-
-        tipo:
-          "PONTO",
-
-        acao:
-          `PONTO_${tipo.toUpperCase()}`,
-
-        descricao:
-          `${funcionario.nome} registrou ${nomesBatidas[tipo]}.`,
-
-        dados: {
-          ponto_id:
-            ponto.id,
-
-          funcionario_id:
-            funcionario.id,
-
-          funcionario_nome:
-            funcionario.nome,
-
-          tipo:
-            ponto.tipo,
-
-          marcado_em:
-            ponto.marcado_em,
-
-          origem:
-            "terminal_botoes",
-        },
-      });
-
+    dados: {
+      ponto_id: ponto.id,
+      funcionario_id: funcionario.id,
+      funcionario_nome: funcionario.nome,
+      tipo: ponto.tipo,
+      marcado_em: ponto.marcado_em,
+      origem: "terminal_botoes",
+    },
+  });
+}
       /* =====================================
          RECALCULAR PELO BANCO
       ===================================== */
 
-      const turnoAtualizado =
-        await buscarTurnoAberto(
-          funcionarioId,
-          empresaId
-        );
+      const turnoAtualizado = resultado.turnoAtualizado;
 
       const ultimaAtualizadaRegistro =
         obterUltimaBatidaDoTurno(
@@ -1647,7 +1273,6 @@ exports.bater =
 exports.auto =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const funcionarioId =
         Number(
@@ -1733,155 +1358,48 @@ exports.auto =
           });
       }
 
-      /* =====================================
-         DESCOBRIR ESTADO ATUAL
-      ===================================== */
+      const resultado = await registrarBatidaOnline(
+  funcionarioId,
+  empresaId,
+  null,
+  req.body.offline_uuid,
+  req.body.horario_dispositivo
+);
 
-      const turno =
-        await buscarTurnoAberto(
-          funcionarioId,
-          empresaId
-        );
+if (!resultado.ok) {
+  return res.status(resultado.status).json(resultado);
+}
 
-      const ultimaRegistro =
-        obterUltimaBatidaDoTurno(
-          turno
-        );
+const tipo = resultado.tipo;
+const ponto = resultado.ponto;
 
-      const ultimaBatida =
-        ultimaRegistro?.tipo ||
-        null;
+const nomesBatidas = {
+  entrada: "Entrada",
+  intervalo_inicio: "Início do intervalo",
+  intervalo_fim: "Retorno do intervalo",
+  saida: "Saída",
+};
 
-      let tipo;
+if (!resultado.repetido) {
+  await registrarLog({
+    req,
+    empresa_id: empresaId,
+    funcionario_id: funcionario.id,
+    tipo: "PONTO",
+    acao: `PONTO_${tipo.toUpperCase()}`,
+    descricao:
+      `${funcionario.nome} registrou ${nomesBatidas[tipo]} automaticamente.`,
 
-      if (!ultimaBatida) {
-        tipo =
-          "entrada";
-
-      } else if (
-        ultimaBatida === "entrada"
-      ) {
-        tipo =
-          "intervalo_inicio";
-
-      } else if (
-        ultimaBatida ===
-        "intervalo_inicio"
-      ) {
-        tipo =
-          "intervalo_fim";
-
-      } else if (
-        ultimaBatida ===
-        "intervalo_fim"
-      ) {
-        tipo =
-          "saida";
-
-      } else {
-        tipo =
-          "entrada";
-      }
-
-      /* =====================================
-         REGISTRAR
-      ===================================== */
-
-      const marcadoEm =
-        dataHoraAgoraSQL();
-
-      const { rows } =
-        await pool.query(
-          `
-          INSERT INTO pontos (
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          )
-
-          VALUES (
-            $1,
-            $2,
-            $3,
-            $4::timestamp
-          )
-
-          RETURNING
-            id,
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          `,
-          [
-            empresaId,
-            funcionarioId,
-            tipo,
-            marcadoEm,
-          ]
-        );
-
-      const ponto =
-        rows[0];
-
-      /* =====================================
-         LOG DO PONTO AUTOMÁTICO
-      ===================================== */
-
-      const nomesBatidas = {
-        entrada:
-          "Entrada",
-
-        intervalo_inicio:
-          "Início do intervalo",
-
-        intervalo_fim:
-          "Retorno do intervalo",
-
-        saida:
-          "Saída",
-      };
-
-      await registrarLog({
-        req,
-
-        empresa_id:
-          empresaId,
-
-        funcionario_id:
-          funcionario.id,
-
-        tipo:
-          "PONTO",
-
-        acao:
-          `PONTO_${tipo.toUpperCase()}`,
-
-        descricao:
-          `${funcionario.nome} registrou ${nomesBatidas[tipo]} automaticamente.`,
-
-        dados: {
-          ponto_id:
-            ponto.id,
-
-          funcionario_id:
-            funcionario.id,
-
-          funcionario_nome:
-            funcionario.nome,
-
-          tipo:
-            ponto.tipo,
-
-          marcado_em:
-            ponto.marcado_em,
-
-          origem:
-            "automatico",
-        },
-      });
-
+    dados: {
+      ponto_id: ponto.id,
+      funcionario_id: funcionario.id,
+      funcionario_nome: funcionario.nome,
+      tipo: ponto.tipo,
+      marcado_em: ponto.marcado_em,
+      origem: "automatico",
+    },
+  });
+}
       /* =====================================
          RESPOSTA
       ===================================== */
@@ -1929,6 +1447,61 @@ exports.auto =
     }
   };
 
+async function bloquearFuncionario(
+  executor,
+  funcionarioId,
+  empresaId
+) {
+  const { rows } = await executor.query(
+    `
+    SELECT id
+    FROM funcionarios
+    WHERE id = $1
+      AND empresa_id = $2
+      AND ativo = TRUE
+    FOR UPDATE
+    `,
+    [funcionarioId, empresaId]
+  );
+
+  return rows.length > 0;
+}
+
+async function executarComBloqueioFuncionario(
+  funcionarioId,
+  empresaId,
+  operacao
+) {
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const bloqueado = await bloquearFuncionario(
+      client,
+      funcionarioId,
+      empresaId
+    );
+
+    if (!bloqueado) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const resultado = await operacao(client);
+
+    await client.query("COMMIT");
+
+    return resultado;
+
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => { });
+    throw err;
+
+  } finally {
+    client.release();
+  }
+}
 
 /* =========================================================
    INSERIR PONTO MANUAL
@@ -1936,7 +1509,6 @@ exports.auto =
 exports.inserirManual =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const funcionarioId =
         Number(
@@ -2047,22 +1619,14 @@ exports.inserirManual =
       }
 
       /* =====================================
-         VALIDAR DATA
-      ===================================== */
+    VALIDAR DATA
+ ===================================== */
 
-      if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(
-          data
-        )
-      ) {
-        return res
-          .status(400)
-          .json({
-            error:
-              "Data inválida. Use YYYY-MM-DD.",
-          });
+      if (!dataISOValida(data)) {
+        return res.status(400).json({
+          error: "Data inválida. Use YYYY-MM-DD.",
+        });
       }
-
       /* =====================================
          VALIDAR HORA
       ===================================== */
@@ -2121,47 +1685,57 @@ exports.inserirManual =
          MONTAR DATA/HORA
       ===================================== */
 
-      const marcadoEm =
-        `${data} ${hora}:00`;
+      const marcadoEm = `${data} ${hora}:00`;
 
       /* =====================================
          INSERIR PONTO
       ===================================== */
 
-      const { rows } =
-        await pool.query(
+      const resultado = await executarComBloqueioFuncionario(
+        funcionarioId,
+        empresaId,
+
+        client => client.query(
           `
-          INSERT INTO pontos (
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          )
+    INSERT INTO pontos (
+      empresa_id,
+      funcionario_id,
+      tipo,
+      marcado_em,
+      origem
+    )
 
-          VALUES (
-            $1,
-            $2,
-            $3,
-            $4::timestamp
-          )
+    VALUES (
+      $1,
+      $2,
+      $3,
+      $4::timestamp,
+      'manual'
+    )
 
-          RETURNING
-            id,
-            empresa_id,
-            funcionario_id,
-            tipo,
-            marcado_em
-          `,
+    RETURNING
+      id,
+      empresa_id,
+      funcionario_id,
+      tipo,
+      marcado_em
+    `,
           [
             empresaId,
             funcionarioId,
             tipo,
             marcadoEm,
           ]
-        );
+        )
+      );
 
-      const ponto =
-        rows[0];
+      if (!resultado) {
+        return res.status(404).json({
+          error: "Funcionário inativo ou não encontrado.",
+        });
+      }
+
+      const ponto = resultado.rows[0];
 
       /* =====================================
          REGISTRAR LOG
@@ -2274,6 +1848,94 @@ exports.inserirManual =
     }
   };
 
+const SQL_PONTOS_DA_JORNADA = `
+  SELECT
+    p.id,
+    p.tipo,
+    p.marcado_em
+
+  FROM pontos p
+
+  LEFT JOIN LATERAL (
+    SELECT
+      a.tipo,
+      a.marcado_em,
+      a.data_referencia
+
+    FROM pontos a
+
+    WHERE a.empresa_id = p.empresa_id
+      AND a.funcionario_id = p.funcionario_id
+      AND a.tipo IN ('entrada', 'saida')
+
+      AND a.marcado_em >= (
+        p.marcado_em - INTERVAL '36 hours'
+      )
+
+      AND (a.marcado_em, a.id) <
+          (p.marcado_em, p.id)
+
+    ORDER BY
+      a.marcado_em DESC,
+      a.id DESC
+
+    LIMIT 1
+
+  ) anterior ON p.data_referencia IS NULL
+    AND p.tipo IN (
+    'intervalo_inicio',
+    'intervalo_fim',
+    'saida'
+  )
+
+  WHERE p.funcionario_id = $1
+    AND p.empresa_id = $2
+
+    AND COALESCE(
+      p.data_referencia,
+
+      CASE
+        WHEN p.tipo = 'auto'
+          THEN NULL::date
+
+        WHEN anterior.tipo = 'entrada'
+          THEN COALESCE(
+            anterior.data_referencia,
+            anterior.marcado_em::date
+          )
+
+        ELSE p.marcado_em::date
+      END
+
+    ) = $3::date
+`;
+
+
+async function excluirPontosDaJornada(
+  executor,
+  funcionarioId,
+  empresaId,
+  dataISO
+) {
+  return executor.query(
+    `
+    DELETE FROM pontos p
+
+    USING (
+      ${SQL_PONTOS_DA_JORNADA}
+    ) jornada
+
+    WHERE p.id = jornada.id
+      AND p.funcionario_id = $1
+      AND p.empresa_id = $2
+    `,
+    [
+      funcionarioId,
+      empresaId,
+      dataISO,
+    ]
+  );
+}
 
 /* =========================================================
    AJUSTAR PONTO
@@ -2284,7 +1946,6 @@ exports.ajustar =
       await pool.connect();
 
     try {
-      await garantirTabelas();
 
       await client.query(
         "BEGIN"
@@ -2326,42 +1987,22 @@ exports.ajustar =
          IDs
       ===================================== */
 
-      const funcionarioId =
-        Number(
-          funcionario_id
-        );
-
-      /*
-        SEGURANÇA MULTIEMPRESA:
-
-        RH só pode ajustar funcionário
-        pertencente à própria empresa.
-      */
-      const empresaId =
-        Number(
-          req.user?.empresa_id
-        );
+      const funcionarioId = Number(funcionario_id);
+      const empresaId = Number(req.user?.empresa_id);
 
       /* =====================================
          VALIDAR FUNCIONÁRIO
       ===================================== */
 
       if (
-        !Number.isInteger(
-          funcionarioId
-        ) ||
+        !Number.isSafeInteger(funcionarioId) ||
         funcionarioId <= 0
       ) {
-        await client.query(
-          "ROLLBACK"
-        );
+        await client.query("ROLLBACK");
 
-        return res
-          .status(400)
-          .json({
-            error:
-              "Funcionário inválido.",
-          });
+        return res.status(400).json({
+          error: "Funcionário inválido.",
+        });
       }
 
       /* =====================================
@@ -2369,110 +2010,82 @@ exports.ajustar =
       ===================================== */
 
       if (
-        !Number.isInteger(
-          empresaId
-        ) ||
+        !Number.isSafeInteger(empresaId) ||
         empresaId <= 0
       ) {
-        await client.query(
-          "ROLLBACK"
-        );
+        await client.query("ROLLBACK");
 
-        return res
-          .status(400)
-          .json({
-            error:
-              "Empresa não informada.",
-          });
+        return res.status(403).json({
+          error: "Empresa não informada.",
+        });
       }
 
       /* =====================================
          VALIDAR DATA
       ===================================== */
 
-      if (!data) {
-        await client.query(
-          "ROLLBACK"
-        );
+      const dataISO =
+        /^\d{4}-\d{2}-\d{2}$/.test(String(data))
+          ? String(data)
+          : dataBRparaISO(data);
 
-        return res
-          .status(400)
-          .json({
-            error:
-              "Data é obrigatória.",
-          });
-      }
+      if (!dataISOValida(dataISO)) {
+        await client.query("ROLLBACK");
 
-      let dataISO;
-
-      if (
-        /^\d{4}-\d{2}-\d{2}$/.test(
-          String(data)
-        )
-      ) {
-        dataISO =
-          String(data);
-      } else {
-        dataISO =
-          dataBRparaISO(data);
-      }
-
-      if (!dataISO) {
-        await client.query(
-          "ROLLBACK"
-        );
-
-        return res
-          .status(400)
-          .json({
-            error:
-              "Data inválida.",
-          });
+        return res.status(400).json({
+          error: "Data inválida.",
+        });
       }
 
       /* =====================================
-         EMPRESA
+         EMPRESA ATIVA
       ===================================== */
 
-      const empresa =
-        await buscarEmpresaAtiva(
-          empresaId
-        );
+      const empresaResult = await client.query(
+        `
+  SELECT id, nome, nome_fantasia, ativo
+  FROM empresas
+  WHERE id = $1
+    AND ativo = TRUE
+  LIMIT 1
+  `,
+        [empresaId]
+      );
+
+      const empresa = empresaResult.rows[0];
 
       if (!empresa) {
-        await client.query(
-          "ROLLBACK"
-        );
+        await client.query("ROLLBACK");
 
-        return res
-          .status(404)
-          .json({
-            error:
-              "Empresa não encontrada ou desativada.",
-          });
+        return res.status(404).json({
+          error: "Empresa não encontrada ou desativada.",
+        });
       }
 
       /* =====================================
-         FUNCIONÁRIO DA EMPRESA
+         VALIDAR E BLOQUEAR FUNCIONÁRIO
       ===================================== */
 
-      const funcionario =
-        await buscarFuncionarioDaEmpresa(
-          funcionarioId,
-          empresaId
-        );
+      const funcionarioResult = await client.query(
+        `
+  SELECT id, nome, cpf, empresa_id, ativo
+  FROM funcionarios
+  WHERE id = $1
+    AND empresa_id = $2
+    AND ativo = TRUE
+  FOR UPDATE
+  `,
+        [funcionarioId, empresaId]
+      );
+
+      const funcionario = funcionarioResult.rows[0];
 
       if (!funcionario) {
-        await client.query(
-          "ROLLBACK"
-        );
+        await client.query("ROLLBACK");
 
-        return res
-          .status(404)
-          .json({
-            error:
-              "Funcionário não encontrado nesta empresa.",
-          });
+        return res.status(404).json({
+          error: "Funcionário não encontrado nesta empresa.",
+        });
       }
 
       /* =====================================
@@ -2584,6 +2197,29 @@ exports.ajustar =
           ),
       };
 
+      const horariosRecebidos = [
+        entrada,
+        intervalo,
+        retorno,
+        saida,
+      ];
+
+      const possuiHorarioInvalido =
+        horariosRecebidos.some(valor =>
+          valor !== null &&
+          valor !== undefined &&
+          String(valor).trim() !== "" &&
+          !normalizarHora(valor)
+        );
+
+      if (possuiHorarioInvalido) {
+        await client.query("ROLLBACK");
+
+        return res.status(400).json({
+          error: "Um ou mais horários são inválidos.",
+        });
+      }
+
       /* =====================================
          IDS ORIGINAIS
       ===================================== */
@@ -2627,36 +2263,37 @@ exports.ajustar =
       ===================================== */
 
       async function validarPontoOriginal(
-        pontoId
+        pontoId,
+        tipo
       ) {
-        if (!pontoId) {
+        if (
+          !Number.isSafeInteger(pontoId) ||
+          pontoId <= 0
+        ) {
           return null;
         }
 
-        const { rows } =
-          await client.query(
-            `
-            SELECT
-              id,
-              empresa_id,
-              funcionario_id,
-              tipo,
-              marcado_em
+        const { rows } = await client.query(
+          `
+    SELECT jornada.*
 
-            FROM pontos
+    FROM (
+      ${SQL_PONTOS_DA_JORNADA}
+    ) jornada
 
-            WHERE id = $1
-              AND funcionario_id = $2
-              AND empresa_id = $3
+    WHERE jornada.id = $4
+      AND jornada.tipo = $5
 
-            LIMIT 1
-            `,
-            [
-              pontoId,
-              funcionarioId,
-              empresaId,
-            ]
-          );
+    LIMIT 1
+    `,
+          [
+            funcionarioId,
+            empresaId,
+            dataISO,
+            pontoId,
+            tipo,
+          ]
+        );
 
         return rows[0] || null;
       }
@@ -2666,25 +2303,25 @@ exports.ajustar =
       ===================================== */
 
       const pontosOriginais = {
-        entrada:
-          await validarPontoOriginal(
-            entrada_id
-          ),
+        entrada: await validarPontoOriginal(
+          entrada_id,
+          "entrada"
+        ),
 
-        intervalo_inicio:
-          await validarPontoOriginal(
-            intervalo_inicio_id
-          ),
+        intervalo_inicio: await validarPontoOriginal(
+          intervalo_inicio_id,
+          "intervalo_inicio"
+        ),
 
-        intervalo_fim:
-          await validarPontoOriginal(
-            intervalo_fim_id
-          ),
+        intervalo_fim: await validarPontoOriginal(
+          intervalo_fim_id,
+          "intervalo_fim"
+        ),
 
-        saida:
-          await validarPontoOriginal(
-            saida_id
-          ),
+        saida: await validarPontoOriginal(
+          saida_id,
+          "saida"
+        ),
       };
 
       if (
@@ -2774,27 +2411,11 @@ exports.ajustar =
           aos funcionários da madrugada.
         */
 
-        await client.query(
-          `
-          DELETE FROM pontos
-
-          WHERE funcionario_id = $1
-            AND empresa_id = $2
-
-            AND marcado_em >=
-                $3::date
-
-            AND marcado_em <
-                (
-                  $3::date +
-                  INTERVAL '36 hours'
-                )
-          `,
-          [
-            funcionarioId,
-            empresaId,
-            dataISO,
-          ]
+        await excluirPontosDaJornada(
+          client,
+          funcionarioId,
+          empresaId,
+          dataISO
         );
 
         /* ===================================
@@ -3648,7 +3269,6 @@ exports.ajustar =
 exports.limparBatidasDoDia =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const funcionarioId =
         Number(
@@ -3708,35 +3328,20 @@ exports.limparBatidasDoDia =
       }
 
       /* =====================================
-         NORMALIZAR DATA
-      ===================================== */
+   NORMALIZAR DATA
+===================================== */
 
-      if (
-        /^\d{2}\/\d{2}\/\d{4}$/.test(
-          data
-        )
-      ) {
-        data =
-          dataBRparaISO(
-            data
-          );
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(data)) {
+        data = dataBRparaISO(data);
       }
 
-      if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(
-          data
-        )
-      ) {
-        return res
-          .status(400)
-          .json({
-            error:
-              "Data inválida.",
-          });
+      if (!dataISOValida(data)) {
+        return res.status(400).json({
+          error: "Data inválida.",
+        });
       }
 
-      const dataISO =
-        data;
+      const dataISO = data;
 
       /* =====================================
          EMPRESA
@@ -3784,29 +3389,23 @@ exports.limparBatidasDoDia =
          terminar na madrugada seguinte.
       ===================================== */
 
-      const result =
-        await pool.query(
-          `
-          DELETE FROM pontos
+      const result = await executarComBloqueioFuncionario(
+        funcionarioId,
+        empresaId,
 
-          WHERE funcionario_id = $1
-            AND empresa_id = $2
+        client => excluirPontosDaJornada(
+          client,
+          funcionarioId,
+          empresaId,
+          dataISO
+        )
+      );
 
-            AND marcado_em >=
-                $3::date
-
-            AND marcado_em <
-                (
-                  $3::date +
-                  INTERVAL '36 hours'
-                )
-          `,
-          [
-            funcionarioId,
-            empresaId,
-            dataISO,
-          ]
-        );
+      if (!result) {
+        return res.status(404).json({
+          error: "Funcionário inativo ou não encontrado.",
+        });
+      }
 
       /* =====================================
          LOG DA EXCLUSÃO
@@ -3894,7 +3493,6 @@ exports.lancarHorarioPadraoMes =
       await pool.connect();
 
     try {
-      await garantirTabelas();
 
       await client.query(
         "BEGIN"
@@ -4056,57 +3654,42 @@ exports.lancarHorarioPadraoMes =
         empresas[0];
 
       /* =====================================
-         FUNCIONÁRIO
+    VALIDAR E BLOQUEAR FUNCIONÁRIO
+ ===================================== */
 
-         Precisa obrigatoriamente pertencer
-         à empresa do usuário autenticado.
-      ===================================== */
-
-      const {
-        rows: funcionarios,
-      } =
+      const { rows: funcionarios } =
         await client.query(
           `
-          SELECT
-            id,
-            empresa_id,
-            nome,
+    SELECT
+      id,
+      empresa_id,
+      nome,
+      chegada,
+      intervalo_inicio,
+      intervalo_fim,
+      saida
 
-            chegada,
-            intervalo_inicio,
-            intervalo_fim,
-            saida
+    FROM funcionarios
 
-          FROM funcionarios
+    WHERE id = $1
+      AND empresa_id = $2
+      AND ativo = TRUE
 
-          WHERE id = $1
-            AND empresa_id = $2
-            AND ativo = TRUE
-
-          LIMIT 1
-          `,
-          [
-            funcionarioId,
-            empresaId,
-          ]
+    LIMIT 1
+    FOR UPDATE
+    `,
+          [funcionarioId, empresaId]
         );
 
       if (!funcionarios.length) {
-        await client.query(
-          "ROLLBACK"
-        );
+        await client.query("ROLLBACK");
 
-        return res
-          .status(404)
-          .json({
-            error:
-              "Funcionário não encontrado nesta empresa.",
-          });
+        return res.status(404).json({
+          error: "Funcionário não encontrado nesta empresa.",
+        });
       }
 
-      const funcionario =
-        funcionarios[0];
-
+      const funcionario = funcionarios[0];
       /* =====================================
          HORÁRIO PADRÃO
       ===================================== */
@@ -4863,6 +4446,48 @@ exports.lancarHorarioPadraoMes =
     }
   };
 
+async function buscarPontoOfflineConfirmado(
+  executor,
+  offlineUuid,
+  empresaId,
+  funcionarioId,
+  tipo,
+  dataHora
+) {
+  const { rows } = await executor.query(
+    `
+    SELECT
+      id,
+      empresa_id,
+      funcionario_id,
+      tipo,
+      marcado_em
+
+    FROM pontos
+
+    WHERE offline_uuid = $1::uuid
+      AND empresa_id = $2
+      AND funcionario_id = $3
+      AND ($4::text IS NULL OR tipo = $4)
+
+      AND horario_dispositivo = date_trunc(
+        'second',
+        $5::timestamptz AT TIME ZONE 'America/Sao_Paulo'
+      )
+
+    LIMIT 1
+    `,
+    [
+      offlineUuid,
+      empresaId,
+      funcionarioId,
+      tipo,
+      dataHora.toISOString(),
+    ]
+  );
+
+  return rows[0] || null;
+}
 
 /* =========================================================
    SINCRONIZAR BATIDAS FEITAS OFFLINE
@@ -4880,7 +4505,6 @@ exports.sincronizarOffline =
       await pool.connect();
 
     try {
-      await garantirTabelas();
 
       /* =====================================
          EMPRESA DO TERMINAL
@@ -5170,38 +4794,20 @@ exports.sincronizarOffline =
            VERIFICAR DUPLICIDADE
         =================================== */
 
-        const duplicado =
-          await client.query(
-            `
-            SELECT
-              id,
-              tipo,
-              marcado_em
+        const duplicado = await buscarPontoOfflineConfirmado(
+          client,
+          offlineUuid,
+          empresaId,
+          funcionarioId,
+          tipo,
+          dataHora
+        );
 
-            FROM pontos
-
-            WHERE offline_uuid = $1
-
-            LIMIT 1
-            `,
-            [
-              offlineUuid,
-            ]
-          );
-
-
-        if (
-          duplicado.rows.length
-        ) {
+        if (duplicado) {
           resultados.push({
-            offline_uuid:
-              offlineUuid,
-
-            status:
-              "ja_sincronizado",
-
-            ponto_id:
-              duplicado.rows[0].id,
+            offline_uuid: offlineUuid,
+            status: "ja_sincronizado",
+            ponto_id: duplicado.id,
           });
 
           continue;
@@ -5330,22 +4936,32 @@ exports.sincronizarOffline =
              simultâneas bagunçarem a ordem.
           ================================= */
 
-          await client.query(
+          const funcionarioBloqueado = await client.query(
             `
-            SELECT id
-
-            FROM funcionarios
-
-            WHERE id = $1
-              AND empresa_id = $2
-
-            FOR UPDATE
-            `,
+  SELECT id
+  FROM funcionarios
+  WHERE id = $1
+    AND empresa_id = $2
+    AND ativo = TRUE
+  FOR UPDATE
+  `,
             [
               funcionarioId,
               empresaId,
             ]
           );
+
+          if (!funcionarioBloqueado.rows.length) {
+            await client.query("ROLLBACK");
+
+            resultados.push({
+              offline_uuid: offlineUuid,
+              status: "rejeitado",
+              error: "Funcionário inativo ou não encontrado nesta empresa.",
+            });
+
+            continue;
+          }
 
 
           /* =================================
@@ -5354,40 +4970,22 @@ exports.sincronizarOffline =
           ================================= */
 
           const uuidDentroTransacao =
-            await client.query(
-              `
-              SELECT id
-
-              FROM pontos
-
-              WHERE offline_uuid = $1
-
-              LIMIT 1
-              `,
-              [
-                offlineUuid,
-              ]
+            await buscarPontoOfflineConfirmado(
+              client,
+              offlineUuid,
+              empresaId,
+              funcionarioId,
+              tipo,
+              dataHora
             );
 
-
-          if (
-            uuidDentroTransacao
-              .rows.length
-          ) {
-            await client.query(
-              "ROLLBACK"
-            );
+          if (uuidDentroTransacao) {
+            await client.query("ROLLBACK");
 
             resultados.push({
-              offline_uuid:
-                offlineUuid,
-
-              status:
-                "ja_sincronizado",
-
-              ponto_id:
-                uuidDentroTransacao
-                  .rows[0].id,
+              offline_uuid: offlineUuid,
+              status: "ja_sincronizado",
+              ponto_id: uuidDentroTransacao.id,
             });
 
             continue;
@@ -5673,17 +5271,30 @@ exports.sincronizarOffline =
             o mesmo UUID.
           */
 
-          if (
-            erroBatida?.code ===
-            "23505"
-          ) {
-            resultados.push({
-              offline_uuid:
+          if (erroBatida?.code === "23505") {
+            const confirmado =
+              await buscarPontoOfflineConfirmado(
+                client,
                 offlineUuid,
+                empresaId,
+                funcionarioId,
+                tipo,
+                dataHora
+              );
 
-              status:
-                "ja_sincronizado",
-            });
+            if (confirmado) {
+              resultados.push({
+                offline_uuid: offlineUuid,
+                status: "ja_sincronizado",
+                ponto_id: confirmado.id,
+              });
+            } else {
+              resultados.push({
+                offline_uuid: offlineUuid,
+                status: "erro",
+                error: "Conflito no registro offline. Necessário conferir a batida.",
+              });
+            }
 
             continue;
           }
@@ -5796,7 +5407,6 @@ exports.sincronizarOffline =
 exports.buscarPorCPF =
   async (req, res) => {
     try {
-      await garantirTabelas();
 
       const cpf =
         onlyDigits(
@@ -5875,6 +5485,7 @@ exports.buscarPorCPF =
           FROM funcionarios f
           LEFT JOIN funcoes fc
             ON fc.id = f.funcao_id
+            AND fc.empresa_id = f.empresa_id
           WHERE f.cpf = $1
             AND f.empresa_id = $2
             AND f.ativo = TRUE

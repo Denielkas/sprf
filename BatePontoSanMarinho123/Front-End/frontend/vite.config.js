@@ -1,3 +1,4 @@
+
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
@@ -6,10 +7,15 @@ import fs from "node:fs";
 export default defineConfig(({ command }) => {
 
   /* =====================================================
-     CERTIFICADOS HTTPS
+     MODO DE TESTE
+  ===================================================== */
 
-     Utilizados somente para execução local.
-     Não serão exigidos no build para a AWS.
+  const modoTeste =
+    process.env.DEK_TEST_MODE === "true";
+
+
+  /* =====================================================
+     CERTIFICADOS HTTPS
   ===================================================== */
 
   const httpsLocal =
@@ -41,7 +47,10 @@ export default defineConfig(({ command }) => {
     /* PYTHON / FASTAPI */
 
     "/apiFace": {
-      target: "http://127.0.0.1:8000",
+
+      target: modoTeste
+        ? "http://127.0.0.1:8001"
+        : "http://127.0.0.1:8000",
 
       changeOrigin: true,
 
@@ -51,14 +60,47 @@ export default defineConfig(({ command }) => {
         path.replace(/^\/apiFace/, ""),
     },
 
+
     /* NODE.JS */
 
     "/api": {
-      target: "http://127.0.0.1:4000",
+
+      target: modoTeste
+        ? "http://127.0.0.1:4001"
+        : "http://127.0.0.1:4000",
 
       changeOrigin: true,
 
       secure: false,
+
+
+      /* ===============================================
+         IDENTIFICAR BACKEND INDISPONÍVEL
+      =============================================== */
+
+      configure: (proxy) => {
+
+        proxy.on("error", (err, req, res) => {
+
+          if (
+            err.code === "ECONNREFUSED" &&
+            !res.headersSent &&
+            !res.writableEnded
+          ) {
+
+            res.writeHead(503, {
+              "Content-Type": "application/json",
+            });
+
+            res.end(
+              JSON.stringify({
+                code: "BACKEND_UNAVAILABLE",
+                error: "Servidor indisponível.",
+              })
+            );
+          }
+        });
+      },
     },
   };
 
@@ -120,9 +162,6 @@ export default defineConfig(({ command }) => {
 
         /* ===============================================
            DESENVOLVIMENTO
-
-           Evita conflito entre o cache e as atualizações
-           automáticas do Vite durante a programação.
         =============================================== */
 
         devOptions: {
@@ -145,9 +184,13 @@ export default defineConfig(({ command }) => {
 
     server: {
 
-      host: "0.0.0.0",
+      host: modoTeste
+        ? "127.0.0.1"
+        : "0.0.0.0",
 
-      port: 5174,
+      port: modoTeste
+        ? 5175
+        : 5174,
 
       strictPort: true,
 
@@ -163,9 +206,13 @@ export default defineConfig(({ command }) => {
 
     preview: {
 
-      host: "0.0.0.0",
+      host: modoTeste
+        ? "127.0.0.1"
+        : "0.0.0.0",
 
-      port: 4173,
+      port: modoTeste
+        ? 4175
+        : 4173,
 
       strictPort: true,
 

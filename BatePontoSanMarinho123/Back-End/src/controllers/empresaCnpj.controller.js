@@ -32,156 +32,6 @@ function converterBoolean(valor, padrao = false) {
 }
 
 /* =========================================================
-   GARANTIR TABELA EMPRESA_CNPJS
-========================================================= */
-
-async function garantirTabelaEmpresaCnpjs(client = pool) {
-  /* =======================================================
-     CRIAR TABELA CASO NÃO EXISTA
-  ======================================================= */
-
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS empresa_cnpjs (
-      id BIGSERIAL PRIMARY KEY,
-
-      empresa_id BIGINT NOT NULL
-        REFERENCES empresas(id)
-        ON DELETE CASCADE,
-
-      cnpj VARCHAR(14) NOT NULL,
-
-      nome_exibicao VARCHAR(200),
-
-      principal BOOLEAN NOT NULL DEFAULT false,
-
-      ativo BOOLEAN NOT NULL DEFAULT true,
-
-      created_at TIMESTAMP DEFAULT NOW(),
-
-      updated_at TIMESTAMP DEFAULT NOW()
-    );
-  `);
-
-  /* =======================================================
-     CORRIGIR TABELA ANTIGA
-
-     IMPORTANTE:
-     CREATE TABLE IF NOT EXISTS não adiciona colunas
-     novas quando a tabela já existe.
-
-     Por isso usamos ALTER TABLE.
-  ======================================================= */
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS nome_exibicao VARCHAR(200);
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS principal BOOLEAN DEFAULT false;
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS ativo BOOLEAN DEFAULT true;
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
-  `);
-
-  /* =======================================================
-     CORRIGIR REGISTROS ANTIGOS
-  ======================================================= */
-
-  await client.query(`
-    UPDATE empresa_cnpjs
-    SET principal = false
-    WHERE principal IS NULL;
-  `);
-
-  await client.query(`
-    UPDATE empresa_cnpjs
-    SET ativo = true
-    WHERE ativo IS NULL;
-  `);
-
-  await client.query(`
-    UPDATE empresa_cnpjs
-    SET created_at = NOW()
-    WHERE created_at IS NULL;
-  `);
-
-  await client.query(`
-    UPDATE empresa_cnpjs
-    SET updated_at = NOW()
-    WHERE updated_at IS NULL;
-  `);
-
-  /* =======================================================
-     CONFIGURAR DEFAULTS
-  ======================================================= */
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ALTER COLUMN principal SET DEFAULT false;
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ALTER COLUMN ativo SET DEFAULT true;
-  `);
-
-  /* =======================================================
-     CONFIGURAR NOT NULL
-  ======================================================= */
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ALTER COLUMN principal SET NOT NULL;
-  `);
-
-  await client.query(`
-    ALTER TABLE empresa_cnpjs
-    ALTER COLUMN ativo SET NOT NULL;
-  `);
-
-  /* =======================================================
-     ÍNDICE ÚNICO
-
-     Impede o mesmo CNPJ duas vezes na mesma empresa.
-  ======================================================= */
-
-  await client.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS
-      uq_empresa_cnpjs_empresa_cnpj
-    ON empresa_cnpjs (
-      empresa_id,
-      cnpj
-    );
-  `);
-
-  /* =======================================================
-     ÍNDICE EMPRESA
-  ======================================================= */
-
-  await client.query(`
-    CREATE INDEX IF NOT EXISTS
-      idx_empresa_cnpjs_empresa_id
-    ON empresa_cnpjs (
-      empresa_id
-    );
-  `);
-}
-
-/* =========================================================
    IDENTIFICAR EMPRESA
 
    RH/PONTO:
@@ -304,11 +154,6 @@ async function garantirCnpjPrincipal(
 
 async function listar(req, res) {
   try {
-    /* =====================================================
-       GARANTIR E CORRIGIR TABELA
-    ===================================================== */
-
-    await garantirTabelaEmpresaCnpjs();
 
     /* =====================================================
        IDENTIFICAR EMPRESA
@@ -468,13 +313,6 @@ async function criar(req, res) {
   let iniciouTransacao = false;
 
   try {
-    /* =====================================================
-       GARANTIR TABELA
-    ===================================================== */
-
-    await garantirTabelaEmpresaCnpjs(
-      client
-    );
 
     /* =====================================================
        EMPRESA
@@ -783,13 +621,6 @@ async function atualizar(req, res) {
   let iniciouTransacao = false;
 
   try {
-    /* =====================================================
-       GARANTIR TABELA
-    ===================================================== */
-
-    await garantirTabelaEmpresaCnpjs(
-      client
-    );
 
     /* =====================================================
        EMPRESA
@@ -1159,13 +990,6 @@ async function definirPrincipal(
   let iniciouTransacao = false;
 
   try {
-    /* =====================================================
-       GARANTIR TABELA
-    ===================================================== */
-
-    await garantirTabelaEmpresaCnpjs(
-      client
-    );
 
     /* =====================================================
        EMPRESA
@@ -1387,13 +1211,6 @@ async function excluir(req, res) {
   let iniciouTransacao = false;
 
   try {
-    /* =====================================================
-       GARANTIR TABELA
-    ===================================================== */
-
-    await garantirTabelaEmpresaCnpjs(
-      client
-    );
 
     /* =====================================================
        EMPRESA
@@ -1657,7 +1474,6 @@ async function excluir(req, res) {
 ========================================================= */
 
 module.exports = {
-  garantirTabelaEmpresaCnpjs,
 
   listar,
 
